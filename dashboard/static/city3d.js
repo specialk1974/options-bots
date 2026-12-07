@@ -69,6 +69,8 @@ function neonText(lines, { w = 512, h = 160, border = "#3ad7ff", bg = "rgba(8,10
   return t;
 }
 
+function remember(list, m) { list.push(m); return m; }
+
 function start() {
   root.innerHTML = "";
   root.classList.add("three");
@@ -80,6 +82,7 @@ function start() {
   const labels = document.createElement("div"); labels.className = "labels3d"; root.appendChild(labels);
   const hint = document.createElement("div"); hint.className = "hint3d"; hint.textContent = "drag to rotate · scroll to zoom · click a tower"; root.appendChild(hint);
 
+  const clock = new THREE.Clock();
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#140f5c");
   scene.fog = new THREE.Fog("#1a1470", 160, 420);
@@ -271,10 +274,11 @@ function start() {
     const dayCol = b.day_pnl > 0 ? NEON.green : b.day_pnl < 0 ? NEON.pink : "#7f8cff";
     const under = new THREE.Mesh(new THREE.PlaneGeometry(30, 26), glowMat(dayCol, 0.25)); under.rotation.x = -Math.PI / 2; under.position.y = 0.08; g.add(under);
     const lit = marketOpen ? 0.6 : 0.2;
-    const winMat = (seed, cols, rows, glass) => new THREE.MeshStandardMaterial({
+    const mats = [];
+    const winMat = (seed, cols, rows, glass) => remember(mats, new THREE.MeshStandardMaterial({
       color: glass ? "#2a3fb5" : "#1f1a7a", roughness: glass ? 0.25 : 0.6, metalness: glass ? 0.6 : 0.2,
       emissive: "#e9efff", emissiveMap: windowTexture(b.id + seed, cols, rows, lit), emissiveIntensity: 1.25,
-    });
+    }));
     const capMat = new THREE.MeshStandardMaterial({ color: "#2a2496", roughness: 0.5 });
     const box = (w, h, d, x, y, z, seed, glass) => {
       const mat = winMat(seed, Math.max(2, Math.round(w / 1.4)), Math.max(3, Math.round(h / 1.5)), glass);
@@ -308,10 +312,12 @@ function start() {
     // light beam + halo rings
     const beamH = 110;
     const beamOpacity = st === "idle" ? 0.25 : 0.85;
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, beamH, 16, 1, true),
+    const beamGeo = new THREE.CylinderGeometry(0.9, 1.3, beamH, 16, 1, true); beamGeo.translate(0, beamH / 2, 0);
+    const beam = new THREE.Mesh(beamGeo,
       new THREE.MeshBasicMaterial({ color: beamColor, transparent: true, opacity: beamOpacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-    beam.position.y = top + beamH / 2; g.add(beam);
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, beamH, 8, 1, true), glowMat("#ffffff", st === "idle" ? 0.1 : 0.45));
+    beam.position.y = top; g.add(beam);
+    const coreGeo = new THREE.CylinderGeometry(0.3, 0.4, beamH, 8, 1, true); coreGeo.translate(0, beamH / 2, 0);
+    const core = new THREE.Mesh(coreGeo, glowMat("#ffffff", st === "idle" ? 0.1 : 0.45));
     core.position.copy(beam.position); g.add(core);
     const rings = [];
     for (let k = 0; k < 2; k++) {
@@ -323,7 +329,7 @@ function start() {
     el.style.setProperty("--c", BEAM[st]);
     el.innerHTML = `<div class="n">${esc(b.name)}</div><div class="st"></div><div class="p"></div>`;
     el.onclick = () => focusCard(b.id);
-    return { group: g, top, beam, core, rings, plate, label: el, st, pulse: st === "scan" || st === "err", lift: i % 2 ? 30 : 16 };
+    return { id: b.id, group: g, top, beam, core, rings, plate, label: el, st, mats, beamColor, under, pulse: st === "scan" || st === "err", lift: i % 2 ? 30 : 16 };
   }
 
   function updateTag(t, b) {
@@ -370,6 +376,15 @@ function start() {
     if (!state) return;
     const n = state.bots.length;
     let changed = false;
+    const happened = [];
+    for (const b of state.bots) {
+      const p = prev.get(b.id);
+      if (p) {
+        if (b.last_trade && b.last_trade.id !== p.lastId) happened.push(["close", b.id, b.last_trade.pnl]);
+        else if (b.position && !p.hadPos) happened.push(["open", b.id]);
+      }
+      prev.set(b.id, { lastId: b.last_trade?.id, hadPos: !!b.position });
+    }
     const ids = new Set(state.bots.map((b) => b.id));
     for (const [id, cur] of towers) if (!ids.has(id)) { scene.remove(cur.t.group); dispose(cur.t.group); cur.t.label.remove(); towers.delete(id); changed = true; }
     state.bots.forEach((b, i) => {
@@ -384,6 +399,8 @@ function start() {
       updateTag(cur.t, b);
     });
     if (changed) { scene.updateMatrixWorld(true); rebuildLinks(); }
+    for (const [kind, id, pnl] of happened) { const tw = towers.get(id)?.t; if (tw) (kind === "close" ? onClose(tw, pnl) : onOpen(tw)); }
+    updateTicker(state);
     // treasury
     const dc = state.day_pnl > 0 ? "up" : state.day_pnl < 0 ? "down" : "";
     treLabel.innerHTML = `<div class="n">TREASURY · ${state.trades} trades</div><div class="big ${state.total_pnl > 0 ? "up" : state.total_pnl < 0 ? "down" : ""}">${money(state.total_pnl)}</div>
@@ -393,6 +410,122 @@ function start() {
     updateBoards(state);
     if (Date.now() - lastChart > 4000) { lastChart = Date.now(); drawChart(state); }
   };
+
+  // ---------- effects ----------
+  const prev = new Map(), flash = new Map(), ignite = new Map(), fx = [];
+  let domeFlash = null;
+  const WHITE = new THREE.Color("#e9efff");
+  const now = () => clock.getElapsedTime();
+  function addFx(dur, upd, obj, el) { fx.push({ t0: now(), dur, upd, obj, el }); if (obj) scene.add(obj); if (el) labels.appendChild(el); }
+  function worldTop(tw, extra = 0) { return new THREE.Vector3(0, tw.top + extra, 0).add(tw.group.position); }
+
+  function shockwave(pos, color, maxR = 24, y = 0.4) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 1.7, 72), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+    m.rotation.x = -Math.PI / 2; m.position.set(pos.x, y, pos.z);
+    addFx(1.5, (e) => { m.scale.setScalar(1 + e * maxR); m.material.opacity = 0.95 * (1 - e) ** 1.5; }, m);
+  }
+  function burst(pos, win) {
+    const N = win ? 260 : 150, geo = new THREE.BufferGeometry(), P = new Float32Array(N * 3), C = new Float32Array(N * 3), V = [];
+    const palette = (win ? ["#39ff88", "#b6ff6b", "#ffe066", "#3ad7ff", "#ffffff"] : ["#ff2d55", "#ff6a3d", "#ff9e7a"]).map((c) => new THREE.Color(c));
+    for (let i = 0; i < N; i++) {
+      P.set([pos.x, pos.y, pos.z], i * 3);
+      const c = palette[i % palette.length]; C.set([c.r, c.g, c.b], i * 3);
+      const th = Math.random() * Math.PI * 2, ph = Math.acos(2 * Math.random() - 1), sp = win ? 14 + Math.random() * 16 : 6 + Math.random() * 10;
+      V.push(new THREE.Vector3(Math.sin(ph) * Math.cos(th) * sp, Math.cos(ph) * sp * (win ? 1 : 0.4) + (win ? 4 : -2), Math.sin(ph) * Math.sin(th) * sp));
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(P, 3)); geo.setAttribute("color", new THREE.BufferAttribute(C, 3));
+    const mat = new THREE.PointsMaterial({ size: win ? 1.3 : 1.0, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    const pts = new THREE.Points(geo, mat);
+    let last = 0;
+    addFx(win ? 2.4 : 1.8, (e, el) => {
+      const dt = el - last; last = el;
+      for (let i = 0; i < N; i++) { const v = V[i]; v.y -= (win ? 9 : 22) * dt; v.multiplyScalar(1 - 0.9 * dt); P[i * 3] += v.x * dt; P[i * 3 + 1] += v.y * dt; P[i * 3 + 2] += v.z * dt; }
+      geo.attributes.position.needsUpdate = true; mat.opacity = 1 - e * e;
+    }, pts);
+  }
+  function popText(tw, text, win) {
+    const el = document.createElement("div"); el.className = "pop " + (win ? "win" : "lose"); el.textContent = text;
+    const base = worldTop(tw, -tw.top * 0.45);
+    addFx(2.8, (e) => { place(el, base.clone().setY(base.y + e * 14)); el.style.zIndex = "3000"; el.style.opacity = String(e < 0.75 ? 1 : 1 - (e - 0.75) / 0.25); }, null, el);
+  }
+  function onClose(tw, pnl) {
+    const win = pnl >= 0, color = new THREE.Color(win ? "#39ff88" : "#ff2d55");
+    flash.set(tw.id, { color, t0: now() });
+    domeFlash = { color, t0: now() };
+    shockwave(tw.group.position, color, 26);
+    burst(worldTop(tw, win ? 34 : 6), win);
+    popText(tw, (win ? "+" : "-") + "$" + Math.abs(pnl).toLocaleString(undefined, { maximumFractionDigits: 0 }), win);
+  }
+  function onOpen(tw) {
+    ignite.set(tw.id, now());
+    shockwave(worldTop(tw, 0.5), tw.beamColor, 9, tw.top + 0.5);
+  }
+  function animateFx(t) {
+    for (let i = fx.length - 1; i >= 0; i--) {
+      const f = fx[i], el = t - f.t0, e = el / f.dur;
+      if (e >= 1) { if (f.obj) { scene.remove(f.obj); dispose(f.obj); } f.el?.remove(); fx.splice(i, 1); continue; }
+      f.upd(e, el);
+    }
+    for (const { t: tw } of towers.values()) {
+      const fl = flash.get(tw.id);
+      if (fl) {
+        const e = (t - fl.t0) / 2.6;
+        if (e >= 1) { flash.delete(tw.id); tw.mats.forEach((m) => { m.emissive.copy(WHITE); m.emissiveIntensity = 1.25; }); tw.beam.material.color.copy(tw.beamColor); }
+        else {
+          const k = (0.5 + 0.5 * Math.cos(e * Math.PI * 2 * 2.5)) * (1 - e);
+          tw.mats.forEach((m) => { m.emissive.copy(WHITE).lerp(fl.color, 0.9); m.emissiveIntensity = 1.3 + 3 * k; });
+          tw.beam.material.color.copy(fl.color); tw.beam.material.opacity = 0.6 + 0.4 * k;
+          tw.under.material.color.copy(fl.color); tw.under.material.opacity = 0.25 + 0.5 * k;
+        }
+      }
+      const ig = ignite.get(tw.id);
+      if (ig !== undefined) {
+        const e = Math.min(1, (t - ig) / 0.9);
+        tw.beam.scale.y = tw.core.scale.y = 0.02 + 0.98 * (1 - (1 - e) ** 3);
+        if (e >= 1) ignite.delete(tw.id);
+      }
+    }
+    if (domeFlash) {
+      const e = (t - domeFlash.t0) / 2.2;
+      if (e >= 1) { domeMat.emissive.set("#ffd9a0"); domeMat.emissiveIntensity = 0.4; domeFlash = null; }
+      else { domeMat.emissive.copy(domeFlash.color); domeMat.emissiveIntensity = 0.4 + 1.6 * (0.5 + 0.5 * Math.cos(e * Math.PI * 5)) * (1 - e); }
+    }
+  }
+
+  // drones circling the city, with light trails
+  const drones = [], dr = rng("drones");
+  for (let k = 0; k < 9; k++) {
+    const color = ["#3ad7ff", "#ff3d7f", "#ffe066", "#39ff88"][k % 4];
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.7, 10, 8), glowMat(color));
+    const TL = 28, tp = new Float32Array(TL * 3), tgeo = new THREE.BufferGeometry(); tgeo.setAttribute("position", new THREE.BufferAttribute(tp, 3));
+    const trail = new THREE.Line(tgeo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, toneMapped: false }));
+    scene.add(body, trail);
+    drones.push({ body, tp, tgeo, TL, r: 45 + dr() * 55, h: 28 + dr() * 40, sp: (0.12 + dr() * 0.2) * (k % 2 ? 1 : -1), ph: dr() * 6.3, bob: dr() * 6, init: false });
+  }
+  function animateDrones(t) {
+    for (const d of drones) {
+      const a = d.ph + t * d.sp, x = PC.x + Math.cos(a) * d.r, z = PC.z + Math.sin(a) * d.r * 0.8, y = d.h + Math.sin(t * 0.7 + d.bob) * 4;
+      d.body.position.set(x, y, z);
+      if (!d.init) { for (let i = 0; i < d.TL; i++) d.tp.set([x, y, z], i * 3); d.init = true; }
+      d.tp.copyWithin(3, 0, (d.TL - 1) * 3); d.tp.set([x, y, z], 0); d.tgeo.attributes.position.needsUpdate = true;
+    }
+  }
+
+  // live trade ticker along the bottom of the city
+  const ticker = document.createElement("div"); ticker.className = "ticker3d"; root.appendChild(ticker);
+  let lastEv = "";
+  function updateTicker(state) {
+    const evs = (state.events || []).filter((e) => /OPEN|CLOSE/.test(e.msg)).slice(0, 6);
+    const key = evs.map((e) => e.ts + e.msg).join("|");
+    if (key === lastEv) return;
+    const fresh = lastEv !== "" ;
+    lastEv = key;
+    ticker.innerHTML = evs.map((e, i) => {
+      const m = e.msg.match(/^(OPEN|CLOSE)\s+(.*?)(?:\. Why:.*)?$/);
+      const cls = e.level === "win" ? "win" : e.level === "loss" ? "lose" : "open";
+      return `<span class="tk ${cls} ${fresh && i === 0 ? "new" : ""}"><b>${esc(e.bot)}</b> ${esc(m ? m[1] + " " + m[2] : e.msg)}</span>`;
+    }).join("") || `<span class="tk">Waiting for the first trade…</span>`;
+  }
 
   // click to focus
   const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
@@ -415,7 +548,8 @@ function start() {
   }
   new ResizeObserver(resize).observe(root); resize();
 
-  const clock = new THREE.Clock(), v = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  let place = () => {};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   renderer.setAnimationLoop(() => {
     const t = clock.getElapsedTime();
@@ -428,16 +562,21 @@ function start() {
     orbRing.rotation.z = t * 0.6; orbRing2.rotation.y = t * 0.4; orbRing2.rotation.x = Math.PI / 2 + Math.sin(t * 0.5) * 0.3;
     orb.scale.setScalar(1 + Math.sin(t * 2) * 0.06);
     for (const p of pulses) { const f = ((t * 0.35 + p.off) % 1); p.s.position.lerpVectors(p.a, p.b, f); }
+    animateFx(t);
+    if (!reduce) animateDrones(t);
+    for (const { t: tw } of towers.values()) {
+      if (flash.has(tw.id)) continue;
+      const pulse = tw.pulse && !reduce ? 0.55 + 0.45 * Math.sin(t * 5) : 1;
+      tw.beam.material.opacity = (tw.st === "idle" ? 0.25 : 0.85) * pulse;
+    }
     const w = root.clientWidth, h = root.clientHeight;
-    const place = (el, pos) => {
+    place = (el, pos) => {
       v.copy(pos).project(camera);
       const vis = v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
       el.style.display = vis ? "" : "none";
       if (vis) { el.style.zIndex = String(1000 - Math.round(v.z * 1000)); el.style.transform = `translate(-50%,-100%) translate(${((v.x + 1) / 2) * w}px,${Math.max(((1 - v.y) / 2) * h, 70)}px)`; }
     };
     for (const { t: tw } of towers.values()) {
-      const pulse = tw.pulse && !reduce ? 0.55 + 0.45 * Math.sin(t * 5) : 1;
-      tw.beam.material.opacity = (tw.st === "idle" ? 0.25 : 0.85) * pulse;
       tw.rings.forEach((r, k) => { r.position.y = tw.top + 2 + k * 2.5 + Math.sin(t * 1.5 + k) * 0.8; r.scale.setScalar(1 + Math.sin(t * 2 + k) * 0.08); });
       place(tw.label, new THREE.Vector3(0, tw.top + tw.lift, 0).add(tw.group.position));
     }
@@ -448,4 +587,12 @@ function start() {
   if (window.__lastState) window.renderCity(window.__lastState);
 }
 
-if (root && webglOk) start();
+function showProblem(msg) {
+  if (!root) return;
+  root.classList.add("three");
+  root.innerHTML = `<div class="nogl"><b>The 3D city couldn't start.</b><br>${esc(msg)}<br><br>Try updating your graphics driver, or make sure hardware acceleration is on. The bots keep trading normally.</div>`;
+}
+if (root) {
+  if (!webglOk) showProblem("This computer's graphics (WebGL) aren't available to the app.");
+  else { try { start(); } catch (e) { console.error(e); showProblem(String(e && e.message || e)); } }
+}

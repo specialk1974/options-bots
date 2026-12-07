@@ -108,3 +108,16 @@ h2{font-size:15px;margin:0}
 .tlabel.treasury{--c:#ffe08a;border:1.5px solid #ffe08a;box-shadow:0 0 18px #ffcf5a;background:rgba(20,14,50,.88);padding:7px 14px}
 .tlabel.treasury .n{color:#ffe08a;font-size:12px;letter-spacing:.08em}
 .tlabel .big{font-size:24px;font-weight:800;color:#fff}.tlabel .big.up,.tlabel .up{color:#4dff94}.tlabel .big.down,.tlabel .down{color:#ff5c8d}
+
+/* ---------- city effects ---------- */
+.pop{position:absolute;left:0;top:0;font-weight:900;font-size:30px;pointer-events:none;white-space:nowrap;letter-spacing:.02em}
+.pop.win{color:#5dff9b;text-shadow:0 0 10px #39ff88,0 0 24px #39ff88}
+.pop.lose{color:#ff6b8a;text-shadow:0 0 10px #ff2d55,0 0 24px #ff2d55}
+.ticker3d{position:absolute;left:0;right:0;bottom:0;display:flex;gap:10px;padding:8px 14px;overflow:hidden;background:linear-gradient(0deg,rgba(8,6,40,.92),rgba(8,6,40,0));pointer-events:none;font-size:12px}
+.tk{white-space:nowrap;padding:4px 10px;border-radius:999px;border:1px solid #3a3f9a;background:rgba(14,12,60,.85);color:#d6dcff}
+.tk b{margin-right:4px}.tk.win{border-color:#39ff88;color:#b9ffd2}.tk.lose{border-color:#ff2d55;color:#ffc2cf}.tk.open{border-color:#3ad7ff;color:#c8f3ff}
+.tk.new{animation:tkin .7s ease-out, tkglow 1.6s ease-out}
+@keyframes tkin{from{transform:translateX(-40px);opacity:0}to{transform:none;opacity:1}}
+@keyframes tkglow{0%{box-shadow:0 0 22px currentColor}100%{box-shadow:none}}
+.nogl{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#cfd6ff;padding:30px;font-size:14px;line-height:1.5}
+.hint3d{bottom:44px}

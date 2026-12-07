@@ -82,13 +82,25 @@ def build(cfg: dict, mode: str, reset: bool = False) -> Engine:
     return Engine(cfg, data, broker, store, risk)
 
 
+def fresh_env() -> dict:
+    """Environment for starting a new copy of the app. The packaged .exe must not reuse this
+    copy's temporary files (they are deleted when this copy quits), or the new copy breaks."""
+    env = dict(os.environ)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env["OPTIONSBOTS_RESTARTED"] = "1"
+    for k in list(env):
+        if k.startswith("_PYI") or k == "_MEIPASS2":
+            env.pop(k)
+    return env
+
+
 def restart(exit_only: bool = False):
     """Start a fresh copy of the app (unless exit_only) and quit this one."""
     logging.getLogger("app").info("restarting")
     if not exit_only:
         cmd = [sys.executable, "--no-browser"] if FROZEN else [sys.executable, str(RES / "run.py"), "--no-browser"]
         cmd = [c for c in cmd if c != "--no-browser"]
-        threading.Timer(1.0, lambda: subprocess.Popen(cmd)).start()
+        threading.Timer(1.0, lambda: subprocess.Popen(cmd, env=fresh_env())).start()
         threading.Timer(1.5, lambda: os._exit(0)).start()
     else:
         threading.Timer(0.5, lambda: os._exit(0)).start()
@@ -122,6 +134,10 @@ def main():
     url = f"http://{host}:{port}"
 
     # Already running? Just open the dashboard.
+    for _ in range(40):  # after a restart/update the old copy needs a moment to close
+        if not port_in_use(host, port) or not os.environ.get("OPTIONSBOTS_RESTARTED"):
+            break
+        threading.Event().wait(0.25)
     if port_in_use(host, port):
         print("Options Bots is already running. Opening the dashboard.")
         if not args.no_browser:

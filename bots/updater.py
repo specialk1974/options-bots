@@ -106,11 +106,14 @@ class Updater:
             ":wait\r\n"
             "timeout /t 2 /nobreak >nul\r\n"
             f'move /y "{self.downloaded}" "{exe}" >nul 2>&1 || goto wait\r\n'
-            f'start "" "{exe}" --no-browser\r\n'
+            f'start "" "{exe}"\r\n'
             'del "%~f0"\r\n')
         log.info("Installing update v%s and restarting", self.latest)
         flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen(["cmd", "/c", str(bat)], creationflags=flags, close_fds=True)
+        env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k == "_MEIPASS2")}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        env["OPTIONSBOTS_RESTARTED"] = "1"
+        subprocess.Popen(["cmd", "/c", str(bat)], creationflags=flags, close_fds=True, env=env)
         self.restart_fn(exit_only=True)
         return True
 

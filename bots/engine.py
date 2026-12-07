@@ -351,6 +351,7 @@ class Engine:
                     "strategy_trades": len(strat_bt),
                     "strategy_win_rate": round(100 * sum(1 for t in strat_bt if t["pnl"] > 0) / len(strat_bt), 1) if strat_bt else None,
                     "trades_today": b.trades_today,
+                    "last_trade": ({"id": bt[0]["id"], "pnl": bt[0]["pnl"]} if bt else None),
                 })
             board = {}
             for t in trades:
