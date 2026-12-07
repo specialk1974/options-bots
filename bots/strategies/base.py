@@ -44,6 +44,34 @@ class Context:
     def vwap(self) -> list[float]:
         return self._cache.setdefault("vwap", vwap(self.bars))
 
+    def trend(self, n: int = 50, lookback: int = 10) -> int:
+        """Bigger-picture trend: +1 up, -1 down, 0 unclear (price vs a slow EMA and its slope)."""
+        if len(self.closes) < n + lookback:
+            return 0
+        e = self.ema(n)
+        c = self.closes[-1]
+        if c > e[-1] and e[-1] > e[-lookback]:
+            return 1
+        if c < e[-1] and e[-1] < e[-lookback]:
+            return -1
+        return 0
+
+    def ema_gap(self, fast: int, slow: int) -> float:
+        """Distance between two EMAs as a fraction of price (small = choppy market)."""
+        if not self.closes:
+            return 0.0
+        return abs(self.ema(fast)[-1] - self.ema(slow)[-1]) / self.closes[-1]
+
+    def volume_surge(self, n: int = 20) -> float:
+        if len(self.bars) < n + 1:
+            return 1.0
+        avg = sum(b["v"] for b in self.bars[-n - 1:-1]) / n
+        return self.bars[-1]["v"] / avg if avg else 1.0
+
+    def lunch(self) -> bool:
+        t = self.now.time()
+        return self.p.get("skip_lunch", False) and parse_hhmm("11:30") <= t < parse_hhmm("13:00")
+
 
 class Strategy:
     name = "base"
@@ -61,6 +89,11 @@ class Strategy:
     def exit(self, ctx: Context, pos: Position) -> Optional[str]:
         p = ctx.p
         r = pos.return_pct
+        best = max(pos.meta.get("best", 0.0), r)
+        pos.meta["best"] = best
+        la = p.get("lock_after_pct")
+        if la and best >= la and r <= p.get("lock_at_pct", 0.02):
+            return f"locked in profit (peaked +{best:.0%})"
         if pos.kind == "long_option":
             if r >= p["take_profit_pct"]:
                 return f"profit target +{r:.0%}"
@@ -104,6 +137,15 @@ class Strategy:
         by_strike = {round(q.strike, 2): q for q in chain if q.ask > 0}
         if not by_strike:
             return None
+        td = p.get("short_delta")
+        with_delta = [q for q in by_strike.values() if q.delta is not None]
+        if td and len(with_delta) >= 3:
+            otm = [q for q in with_delta if (q.strike < px if right == "P" else q.strike > px) and abs(q.delta) <= td + 0.05]
+            if otm:
+                short = min(otm, key=lambda q: abs(abs(q.delta) - td))
+                kl = round(short.strike - p["width"], 2) if right == "P" else round(short.strike + p["width"], 2)
+                if kl in by_strike:
+                    return short, by_strike[kl]
         if right == "P":
             target = px * (1 - p["short_otm_pct"])
             shorts = [k for k in by_strike if k <= target]

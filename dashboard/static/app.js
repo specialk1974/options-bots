@@ -62,7 +62,7 @@ function renderBots(bots) {
 
 function renderHeader(s) {
   const r = s.risk;
-  $("clock").textContent = `${s.demo ? "Demo clock" : "New York"} ${dt(s.now)} · market ${s.market_open ? "open" : "closed"}`;
+  $("clock").textContent = `v${s.version || ""} · ${s.demo ? "practice prices" : "real prices"} · paper money`;
   $("badges").innerHTML = [
     s.demo ? `<span class="badge demo">DEMO DATA</span>` : `<span class="badge on">LIVE DATA</span>`,
     `<span class="badge on">PAPER · ${s.broker === "sim" ? "simulated balance" : "Alpaca paper"}</span>`,
@@ -219,3 +219,27 @@ $("checkUpdate").addEventListener("click", async () => {
 loadSettings().catch(() => {});
 window.addEventListener("resize", () => renderChart().catch(() => {}));
 loop(); setInterval(loop, 2000);
+
+// ---------- Sydney / New York clocks ----------
+function fmtTime(tz) { return new Date().toLocaleTimeString("en-AU", { timeZone: tz, hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true }); }
+function fmtDate(tz) { return new Date().toLocaleDateString("en-AU", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }); }
+function span(ms) {
+  if (ms <= 0) return "now";
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  return (d ? d + "d " : "") + (d || h ? h + "h " : "") + mm + "m";
+}
+function tickClocks() {
+  $("clkSyd").textContent = fmtTime("Australia/Sydney"); $("dateSyd").textContent = fmtDate("Australia/Sydney");
+  $("clkNy").textContent = fmtTime("America/New_York"); $("dateNy").textContent = fmtDate("America/New_York");
+  if (!state) return;
+  const open = state.market_open, m = $("mkt");
+  m.className = "mkt " + (open ? "open" : "closed");
+  $("mktState").textContent = open ? "Market open" : "Market closed";
+  const target = open ? state.next_close : state.next_open;
+  if (target) {
+    const t = new Date(target);
+    const syd = t.toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric", minute: "2-digit", hour12: true });
+    $("mktCount").textContent = open ? `closes in ${span(t - Date.now())} (${syd} Sydney)` : `opens in ${span(t - Date.now())} (${syd} Sydney)`;
+  } else $("mktCount").textContent = "";
+}
+tickClocks(); setInterval(tickClocks, 1000);

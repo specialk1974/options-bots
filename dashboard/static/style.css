@@ -121,3 +121,19 @@ h2{font-size:15px;margin:0}
 @keyframes tkglow{0%{box-shadow:0 0 22px currentColor}100%{box-shadow:none}}
 .nogl{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#cfd6ff;padding:30px;font-size:14px;line-height:1.5}
 .hint3d{bottom:44px}
+
+/* ---------- clocks ---------- */
+.clocks{display:flex;gap:10px;align-items:center;margin-left:18px}
+.clk{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:5px 12px;min-width:118px}
+.clk .cl{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.clk .ct{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.clk .cd{font-size:10px;color:var(--muted)}
+.mkt{display:flex;gap:8px;align-items:center;border-radius:10px;padding:6px 12px;border:1px solid var(--line);background:var(--panel)}
+.mkt .mdot{width:10px;height:10px;border-radius:50%;background:var(--muted)}
+.mkt.open{border-color:#1f5134}.mkt.open .mdot{background:var(--good);box-shadow:0 0 10px var(--good);animation:pulse 1.6s infinite}
+.mkt.closed .mdot{background:var(--bad)}
+.mkt .ms{font-weight:700;font-size:13px}.mkt .mc{font-size:11px;color:var(--muted)}
+@media(max-width:1250px){.clocks .cd{display:none}.clk{min-width:90px}}
+.clk .ct{white-space:nowrap;font-size:18px}.clk{min-width:136px}.mkt{min-width:220px}
+.kill{white-space:nowrap}.sub{white-space:nowrap}.badges{justify-content:flex-end}
+@media(max-width:1450px){.badges .badge:nth-child(n+3){display:none}}

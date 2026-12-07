@@ -10,27 +10,33 @@ class Momentum(Strategy):
     label = "Momentum"
     defaults = {
         "dte": 1, "ema_fast": 9, "ema_slow": 21, "rsi_len": 14,
-        "rsi_bull_min": 52, "rsi_bull_max": 72, "rsi_bear_min": 28, "rsi_bear_max": 48,
-        "otm_steps": 0, "take_profit_pct": 0.35, "stop_loss_pct": 0.20,
-        "max_hold_minutes": 90, "size_pct": 0.15, "max_contracts": 10,
-        "max_trades_per_day": 4, "cooldown_minutes": 10, "max_spread_pct": 0.15,
-        "entry_start": "09:45", "entry_end": "15:15",
+        "rsi_bull_min": 55, "rsi_bull_max": 70, "rsi_bear_min": 30, "rsi_bear_max": 45,
+        "min_ema_gap": 0.0003,        # skip choppy markets where the EMAs are tangled
+        "need_trend": True,           # only trade in the direction of the bigger trend
+        "otm_steps": 0, "take_profit_pct": 0.20, "stop_loss_pct": 0.25,
+        "lock_after_pct": 0.10, "lock_at_pct": 0.03,   # once up 10%, never let it turn into a loss
+        "max_hold_minutes": 60, "size_pct": 0.15, "max_contracts": 10,
+        "max_trades_per_day": 3, "cooldown_minutes": 15, "max_spread_pct": 0.12,
+        "entry_start": "09:50", "entry_end": "15:00", "skip_lunch": True,
     }
 
     def entry(self, ctx: Context):
         p = ctx.p
-        if len(ctx.closes) < p["ema_slow"] + 2:
+        if len(ctx.closes) < p["ema_slow"] + 2 or ctx.lunch():
             return None
         f, s = ctx.ema(p["ema_fast"]), ctx.ema(p["ema_slow"])
         r = ctx.rsi(p["rsi_len"])[-1]
         vw = ctx.vwap()[-1]
         c = ctx.closes[-1]
-        crossed_up = f[-2] <= s[-2] and f[-1] > s[-1]
-        crossed_dn = f[-2] >= s[-2] and f[-1] < s[-1]
-        if crossed_up and c > vw and p["rsi_bull_min"] <= r <= p["rsi_bull_max"]:
-            return Signal("bull", f"EMA{p['ema_fast']} crossed above EMA{p['ema_slow']}, above VWAP, RSI {r:.0f}")
-        if crossed_dn and c < vw and p["rsi_bear_min"] <= r <= p["rsi_bear_max"]:
-            return Signal("bear", f"EMA{p['ema_fast']} crossed below EMA{p['ema_slow']}, below VWAP, RSI {r:.0f}")
+        if ctx.ema_gap(p["ema_fast"], p["ema_slow"]) < p["min_ema_gap"]:
+            return None
+        tr = ctx.trend()
+        recent_up = any(f[-k - 1] <= s[-k - 1] for k in range(1, 4)) and f[-1] > s[-1]
+        recent_dn = any(f[-k - 1] >= s[-k - 1] for k in range(1, 4)) and f[-1] < s[-1]
+        if recent_up and c > vw and p["rsi_bull_min"] <= r <= p["rsi_bull_max"] and (tr == 1 or not p["need_trend"]):
+            return Signal("bull", f"EMA{p['ema_fast']} crossed above EMA{p['ema_slow']}, uptrend, above VWAP, RSI {r:.0f}")
+        if recent_dn and c < vw and p["rsi_bear_min"] <= r <= p["rsi_bear_max"] and (tr == -1 or not p["need_trend"]):
+            return Signal("bear", f"EMA{p['ema_fast']} crossed below EMA{p['ema_slow']}, downtrend, below VWAP, RSI {r:.0f}")
         return None
 
     def plan(self, ctx: Context, sig: Signal):

@@ -32,9 +32,9 @@ pip install -r requirements.txt
 python run.py --demo
 ```
 
-Your browser opens the dashboard at http://127.0.0.1:8000. Demo mode makes up market
-prices on a fast clock (one market minute per second), so you can watch the bots
-trade any time of day. Stop with Ctrl+C.
+The dashboard opens in its own window. Demo mode uses made-up practice prices on the
+real New York clock, so the bots only trade while the real market is open
+(9:30 AM to 4 PM New York, which is about 1:30 AM to 8 AM in Sydney).
 
 ## 3. Switch to real market data (still paper)
 

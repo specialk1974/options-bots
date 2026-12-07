@@ -3,9 +3,10 @@
 #  Edit this file, then restart (python run.py).
 # ================================================================
 
-# demo = fake market data on a fast clock (1 market minute per second). Good for
-#        trying things out any time of day, no API keys needed.
+# demo = practice prices (made up) on the real New York clock. Trades only while the
+#        real market is open. No API keys needed.
 # live = real SPY / QQQ / IWM prices and option quotes from Alpaca (needs paper keys).
+config_version: 2
 mode: demo
 
 # sim          = paper trade against your made-up balance below (fills at real bid/ask)
@@ -21,8 +22,6 @@ live:
   stock_feed: iex            # iex is free. sip needs a paid Alpaca data plan
   options_feed: indicative   # indicative is free. opra needs a paid Alpaca data plan
 
-demo:
-  seconds_per_minute: 1.0    # 1 = one market minute per real second
 
 dashboard:
   host: 127.0.0.1
@@ -60,7 +59,7 @@ bots:
     allocation: 5000
     enabled: true
     overrides:
-      credit_spread: {width: 1.0, min_credit: 0.08}
+      credit_spread: {width: 1.0, min_credit: 0.04}
 
   - id: qqq-scalp
     name: QQQ Scalper
@@ -90,22 +89,27 @@ bots:
 strategy_defaults:
   momentum:
     dte: 1                  # 1DTE contracts
-    take_profit_pct: 0.35   # close at +35%
-    stop_loss_pct: 0.20     # close at -20%
+    take_profit_pct: 0.20   # close at +20%
+    stop_loss_pct: 0.25     # close at -25%
+    lock_after_pct: 0.10    # once up 10%...
+    lock_at_pct: 0.03       # ...close if it falls back to +3% (keeps winners from turning into losers)
     size_pct: 0.15          # spend up to 15% of the bot's money per trade
-    max_trades_per_day: 4
+    max_trades_per_day: 3
   scalp_0dte:
     dte: 0
-    take_profit_pct: 0.20
-    stop_loss_pct: 0.12
-    max_hold_minutes: 20
+    take_profit_pct: 0.15
+    stop_loss_pct: 0.15
+    lock_after_pct: 0.08
+    lock_at_pct: 0.02
+    max_hold_minutes: 15
     size_pct: 0.10
-    max_trades_per_day: 6
+    max_trades_per_day: 4
   credit_spread:
     dte: 1
-    short_otm_pct: 0.005    # short strike ~0.5% away from the price
+    short_delta: 0.15       # sell strikes with ~15 delta (about an 85% chance of expiring worthless)
+    short_otm_pct: 0.008    # fallback when deltas aren't available: ~0.8% from the price
     width: 2.0              # $2 wide spreads
     take_profit_pct: 0.50   # buy back when 50% of the credit is kept
-    stop_loss_pct: 1.00     # buy back when the loss equals the credit received
+    stop_loss_pct: 1.50     # buy back when the loss reaches 1.5x the credit
     risk_pct: 0.10          # max loss per trade = 10% of the bot's money
-    max_trades_per_day: 3
+    max_trades_per_day: 2

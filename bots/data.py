@@ -32,23 +32,29 @@ def _add_weekdays(d: date, n: int) -> date:
 
 
 class DemoData:
+    """Practice prices. Runs on the real New York clock: bars only appear while the real
+    market is open. (fast=True is only used for testing: one market minute per tick.)"""
     is_demo = True
     START_PRICES = {"SPY": 600.0, "QQQ": 520.0, "IWM": 230.0}
 
-    def __init__(self, symbols: list[str], seconds_per_minute: float = 1.0, iv: float = 0.18, seed: int | None = None,
-                 resume_after: datetime | None = None):
+    def __init__(self, symbols: list[str], loop_seconds: float = 5.0, iv: float = 0.18, seed: int | None = None,
+                 fast: bool = False, seconds_per_minute: float = 0.0):
         self.symbols = sorted(set(symbols))
+        self.loop_seconds = loop_seconds
+        self.fast = fast
         self.speed = seconds_per_minute
         self.iv = iv
         self.rng = random.Random(seed)
-        d = _add_weekdays(datetime.now(ET).date(), 0)
-        if resume_after is not None:  # carry on the demo calendar from the last session
-            d = max(d, _add_weekdays(resume_after.astimezone(ET).date(), 1))
-        self.clock = datetime.combine(d, MARKET_OPEN, ET)
+        if fast:
+            self.clock = datetime.combine(_add_weekdays(datetime.now(ET).date(), 0), MARKET_OPEN, ET)
+        else:
+            self.clock = datetime.now(ET)
         self.price = {s: self.START_PRICES.get(s, 100.0) for s in self.symbols}
         self.drift = {s: 0.0 for s in self.symbols}
         self._bars: dict[str, list[dict]] = {s: [] for s in self.symbols}
+        self._bar_day = None
         self.sigma_min = 0.20 / math.sqrt(252 * 390)
+        self._first = True
 
     # clock ------------------------------------------------------------
     def now(self) -> datetime:
@@ -58,26 +64,54 @@ class DemoData:
         t = self.clock.time()
         return self.clock.weekday() < 5 and MARKET_OPEN <= t < MARKET_CLOSE
 
+    def next_open_close(self) -> tuple[datetime, datetime]:
+        d = self.clock.date()
+        if self.market_open():
+            return datetime.combine(_add_weekdays(d, 1), MARKET_OPEN, ET), datetime.combine(d, MARKET_CLOSE, ET)
+        if self.clock.weekday() < 5 and self.clock.time() < MARKET_OPEN:
+            nd = d
+        else:
+            nd = _add_weekdays(d, 1)
+        return datetime.combine(nd, MARKET_OPEN, ET), datetime.combine(nd, MARKET_CLOSE, ET)
+
+    def _make_bar(self, s: str, ts: datetime):
+        if self.rng.random() < 0.04:  # trend regime changes now and then
+            self.drift[s] = self.rng.uniform(-0.5, 0.5) * self.sigma_min
+        o = self.price[s]
+        r = self.drift[s] + self.sigma_min * self.rng.gauss(0, 1)
+        c = o * math.exp(r)
+        h = max(o, c) * (1 + abs(self.rng.gauss(0, 1)) * self.sigma_min * 0.4)
+        l = min(o, c) * (1 - abs(self.rng.gauss(0, 1)) * self.sigma_min * 0.4)
+        self._bars[s].append({"t": ts, "o": o, "h": h, "l": l, "c": c, "v": self.rng.randint(50_000, 300_000)})
+        self.price[s] = c
+
     def step(self, sleep: bool = True) -> None:
-        if sleep and self.speed > 0:
-            _time.sleep(self.speed)
-        if self.clock.time() >= MARKET_CLOSE:
-            nd = _add_weekdays(self.clock.date(), 1)
-            self.clock = datetime.combine(nd, MARKET_OPEN, ET)
-            self._bars = {s: [] for s in self.symbols}
+        if self.fast:
+            if sleep and self.speed > 0:
+                _time.sleep(self.speed)
+            if self.clock.time() >= MARKET_CLOSE:
+                self.clock = datetime.combine(_add_weekdays(self.clock.date(), 1), MARKET_OPEN, ET)
+                self._bars = {s: [] for s in self.symbols}
+                return
+            for s in self.symbols:
+                self._make_bar(s, self.clock)
+            self.clock += timedelta(minutes=1)
             return
+        if sleep and not self._first:
+            _time.sleep(self.loop_seconds)
+        self._first = False
+        self.clock = datetime.now(ET)
+        if self._bar_day != self.clock.date():
+            self._bar_day = self.clock.date()
+            self._bars = {s: [] for s in self.symbols}
+        if not self.market_open():
+            return
+        # add a bar for every finished minute since the open (fills in if the app started mid-day)
+        open_dt = datetime.combine(self.clock.date(), MARKET_OPEN, ET)
+        done = int((self.clock - open_dt).total_seconds() // 60)
         for s in self.symbols:
-            if self.rng.random() < 0.04:  # trend regime changes now and then
-                self.drift[s] = self.rng.uniform(-0.5, 0.5) * self.sigma_min
-            o = self.price[s]
-            r = self.drift[s] + self.sigma_min * self.rng.gauss(0, 1)
-            c = o * math.exp(r)
-            h = max(o, c) * (1 + abs(self.rng.gauss(0, 1)) * self.sigma_min * 0.4)
-            l = min(o, c) * (1 - abs(self.rng.gauss(0, 1)) * self.sigma_min * 0.4)
-            self._bars[s].append({"t": self.clock, "o": o, "h": h, "l": l, "c": c,
-                                  "v": self.rng.randint(50_000, 300_000)})
-            self.price[s] = c
-        self.clock += timedelta(minutes=1)
+            while len(self._bars[s]) < done:
+                self._make_bar(s, open_dt + timedelta(minutes=len(self._bars[s])))
 
     # prices -----------------------------------------------------------
     def bars(self, symbol: str) -> list[dict]:
@@ -145,11 +179,17 @@ class AlpacaData:
         ts, is_open = self._clock_cache
         if _time.time() - ts > 60:
             try:
-                is_open = bool(self.trading.get_clock().is_open)
+                c = self.trading.get_clock()
+                is_open = bool(c.is_open)
+                self._next = (c.next_open.astimezone(ET), c.next_close.astimezone(ET))
             except Exception as e:  # network hiccup: keep the old answer
                 log.warning("clock check failed: %s", e)
             self._clock_cache = (_time.time(), is_open)
         return is_open
+
+    def next_open_close(self):
+        self.market_open()
+        return getattr(self, "_next", (None, None))
 
     def step(self, sleep: bool = True) -> None:
         if sleep and not self._first:

@@ -31,6 +31,7 @@ from bots.risk import RiskManager
 from bots.store import Store
 from bots.updater import Updater
 from bots.version import VERSION
+from bots.util import ET
 
 
 def load_env():
@@ -45,9 +46,20 @@ def load_env():
 
 def load_config() -> dict:
     cfg_file = HOME / "config.yaml"
+    shipped_text = (RES / "config.yaml").read_text()
     if not cfg_file.exists():
-        shutil.copy(RES / "config.yaml", cfg_file)
-    return yaml.safe_load(cfg_file.read_text())
+        cfg_file.write_text(shipped_text)
+    cfg = yaml.safe_load(cfg_file.read_text())
+    shipped = yaml.safe_load(shipped_text)
+    if cfg_file.resolve() != (RES / "config.yaml").resolve() and cfg.get("config_version", 1) < shipped.get("config_version", 1):
+        # New version with improved strategy settings: take the new file, keep your balance and safety settings.
+        shutil.copy(cfg_file, cfg_file.with_name("config-before-update.yaml"))
+        text = shipped_text.replace("starting_balance: 25000", f"starting_balance: {cfg.get('starting_balance', 25000)}")
+        cfg_file.write_text(text)
+        new = yaml.safe_load(text)
+        new["risk"] = cfg.get("risk", new["risk"])
+        return new
+    return cfg
 
 
 def keys() -> tuple[str, str]:
@@ -63,12 +75,20 @@ def build(cfg: dict, mode: str, reset: bool = False) -> Engine:
     db = HOME / "data" / f"{mode}.db"
     if reset and db.exists():
         db.unlink()
+    if mode == "demo" and db.exists():
+        import sqlite3
+        from datetime import datetime, timedelta
+        try:
+            with sqlite3.connect(db) as c:
+                row = c.execute("SELECT MAX(closed_at) FROM trades").fetchone()
+            if row and row[0] and datetime.fromisoformat(row[0]) > datetime.now(ET) + timedelta(hours=12):
+                db.rename(db.with_name("demo-old-fast-clock.db"))  # old sped-up demo results, kept but not shown
+        except Exception:
+            pass
     store = Store(str(db))
     if mode == "demo":
-        from datetime import datetime
-        last = store.last_equity_time()
-        data = DemoData(symbols, seconds_per_minute=float(cfg.get("demo", {}).get("seconds_per_minute", 1.0)),
-                        resume_after=datetime.fromisoformat(last) if last else None)
+        fast = float(os.environ.get("OPTIONSBOTS_FAST_DEMO", "0") or 0)  # testing only
+        data = DemoData(symbols, loop_seconds=5, fast=fast > 0, seconds_per_minute=fast)
     else:
         lv = cfg.get("live", {})
         data = AlpacaData(symbols, key, secret, loop_seconds=float(lv.get("loop_seconds", 15)),

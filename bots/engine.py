@@ -377,6 +377,8 @@ class Engine:
             all_wins = sum(b["wins"] for b in bots)
             return {
                 "now": now.isoformat(), "market_open": self.data.market_open(), "demo": self.data.is_demo,
+                "next_open": (lambda x: x.isoformat() if x else None)(self.data.next_open_close()[0]),
+                "next_close": (lambda x: x.isoformat() if x else None)(self.data.next_open_close()[1]),
                 "broker": self.broker.name, "starting_balance": self.starting_balance(),
                 "equity": round(self.equity(), 2), "day_pnl": round(day_pnl, 2),
                 "total_pnl": round(self.equity() - self.starting_balance(), 2),

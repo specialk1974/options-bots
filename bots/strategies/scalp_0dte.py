@@ -12,31 +12,35 @@ class Scalp0DTE(Strategy):
     label = "0DTE Scalp"
     defaults = {
         "dte": 0, "opening_range_minutes": 15, "ema_fast": 9, "ema_slow": 21, "rsi_len": 7,
-        "pullback_rsi_low": 35, "pullback_rsi_high": 65,
-        "otm_steps": 0, "take_profit_pct": 0.20, "stop_loss_pct": 0.12,
-        "max_hold_minutes": 20, "size_pct": 0.10, "max_contracts": 10,
-        "max_trades_per_day": 6, "cooldown_minutes": 5, "max_spread_pct": 0.12,
-        "entry_start": "09:45", "entry_end": "15:00",
+        "pullback_rsi_low": 35, "pullback_rsi_high": 65, "min_volume_surge": 1.3,
+        "need_trend": True,
+        "otm_steps": 0, "take_profit_pct": 0.15, "stop_loss_pct": 0.15,
+        "lock_after_pct": 0.08, "lock_at_pct": 0.02,
+        "max_hold_minutes": 15, "size_pct": 0.10, "max_contracts": 10,
+        "max_trades_per_day": 4, "cooldown_minutes": 8, "max_spread_pct": 0.10,
+        "entry_start": "09:45", "entry_end": "15:00", "skip_lunch": True,
     }
 
     def entry(self, ctx: Context):
         p = ctx.p
         n = p["opening_range_minutes"]
-        if len(ctx.bars) < max(n + 1, p["ema_slow"] + 2):
+        if len(ctx.bars) < max(n + 1, p["ema_slow"] + 2) or ctx.lunch():
             return None
         orb = ctx.bars[:n]
         hi, lo = max(b["h"] for b in orb), min(b["l"] for b in orb)
         c, prev = ctx.closes[-1], ctx.closes[-2]
         vw = ctx.vwap()[-1]
-        if prev <= hi < c and c > vw:
-            return Signal("bull", f"broke opening-range high {hi:.2f}")
-        if prev >= lo > c and c < vw:
-            return Signal("bear", f"broke opening-range low {lo:.2f}")
+        tr = ctx.trend(30, 5) if p["need_trend"] else 0
+        surge = ctx.volume_surge() >= p["min_volume_surge"]
+        if prev <= hi < c and c > vw and surge and tr >= 0:
+            return Signal("bull", f"broke opening-range high {hi:.2f} on strong volume")
+        if prev >= lo > c and c < vw and surge and tr <= 0:
+            return Signal("bear", f"broke opening-range low {lo:.2f} on strong volume")
         f, s = ctx.ema(p["ema_fast"])[-1], ctx.ema(p["ema_slow"])[-1]
         r = ctx.rsi(p["rsi_len"])
-        if f > s and c > vw and r[-2] < p["pullback_rsi_low"] <= r[-1]:
+        if f > s and c > vw and r[-2] < p["pullback_rsi_low"] <= r[-1] and (tr == 1 or not p["need_trend"]):
             return Signal("bull", f"pullback in uptrend, RSI turned up {r[-1]:.0f}")
-        if f < s and c < vw and r[-2] > p["pullback_rsi_high"] >= r[-1]:
+        if f < s and c < vw and r[-2] > p["pullback_rsi_high"] >= r[-1] and (tr == -1 or not p["need_trend"]):
             return Signal("bear", f"bounce in downtrend, RSI turned down {r[-1]:.0f}")
         return None
 
