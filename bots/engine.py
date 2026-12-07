@@ -14,7 +14,7 @@ from .risk import RiskManager
 from .store import Store
 from .strategies import STRATEGIES
 from .strategies.base import Context, in_window
-from .util import parse_hhmm
+from .util import parse_hhmm, parse_occ
 
 log = logging.getLogger("engine")
 
@@ -158,6 +158,17 @@ class Engine:
         pos = bot.position
         bars = self.data.bars(bot.symbol)
         price = self.data.last_price(bot.symbol)
+        if pos and any(parse_occ(l.symbol)[1] < now.date() for l in pos.legs):
+            # The app was off when this contract expired: settle it at its value at expiry.
+            u = self.data.last_price(bot.symbol)
+            val = 0.0
+            for l in pos.legs:
+                _, _, right, k = parse_occ(l.symbol)
+                iv = max(0.0, u - k) if right == "C" else max(0.0, k - u)
+                val += iv if l.side == "long" else -iv
+            pos.mark = round(abs(val), 2) if pos.kind == "credit_spread" else round(val, 2)
+            self.close(bot, "expired while the app was closed", settle_price=pos.mark)
+            return
         if pos:
             p = bot.params(pos.strategy)
             ctx = Context(now, bot.symbol, bars, price, self.data, p)
@@ -239,12 +250,15 @@ class Engine:
         bot.last_action = f"Opened {qty}x {plan.description} {verb}"
         self.note(bot, f"OPEN {qty}x {plan.description} {verb}. Why: {reason}")
 
-    def close(self, bot: Bot, reason: str):
+    def close(self, bot: Bot, reason: str, settle_price: float | None = None):
         pos = bot.position
         if not pos:
             return
-        quotes = self.data.option_quotes([l.symbol for l in pos.legs])
-        px = self.broker.close_price(pos, quotes)
+        if settle_price is not None:
+            px = settle_price
+        else:
+            quotes = self.data.option_quotes([l.symbol for l in pos.legs])
+            px = self.broker.close_price(pos, quotes)
         if px is None:
             px = pos.mark
         pos.mark = px
@@ -370,4 +384,6 @@ class Engine:
                 "risk": dict(vars(self.risk.s)), "bots": bots, "leaderboard": leaderboard,
                 "strategies": [{"name": k, "label": v.label} for k, v in STRATEGIES.items()],
                 "events": list(self.events)[:60], "error": self.error,
+                "prices": {sym: [round(b["c"], 2) for b in self.data.bars(sym)[-180:]]
+                           for sym in sorted({b.symbol for b in self.bots})},
             }

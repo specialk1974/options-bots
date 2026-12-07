@@ -86,12 +86,12 @@ h2{font-size:15px;margin:0}
 .city .tsub{fill:#9aa6ba;font-size:11px;paint-order:stroke;stroke:#05070d;stroke-width:3px}
 .city .tpnl{fill:#e7ecf3;font-weight:700;font-size:14px}.city .tpnl.up{fill:#4ade80}.city .tpnl.down{fill:#f87171}
 .citylegend{padding:8px 24px;color:var(--muted);font-size:12px;border-bottom:1px solid var(--line);background:#0a0d13}
-.lg{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 4px 0 8px;vertical-align:middle}.lg.b{background:#5b8cff}.lg.g{background:#22c55e}.lg.a{background:#f59e0b}
+.lg{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 4px 0 8px;vertical-align:middle}.lg.b{background:#3ad7ff}.lg.g{background:#39ff88}.lg.a{background:#ffb347}.lg.p{background:#ff3d7f}
 .bot.flash{box-shadow:0 0 0 2px var(--accent)}
 @media (prefers-reduced-motion:reduce){.city *{animation:none!important}}
 
 /* ---------- Bot City 3D ---------- */
-.city.three{position:relative;height:min(62vh,620px);min-height:380px;cursor:grab}
+.city.three{position:relative;height:min(72vh,760px);min-height:420px;cursor:grab;background:#140f5c}
 .city.three canvas{width:100%;height:100%;display:block}
 .labels3d{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .tlabel{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;background:rgba(10,14,24,.85);border:1px solid #2a3550;border-radius:9px;padding:4px 9px;text-align:center;white-space:nowrap;backdrop-filter:blur(4px);box-shadow:0 4px 18px rgba(0,0,0,.4)}
@@ -100,3 +100,11 @@ h2{font-size:15px;margin:0}
 .tlabel .s{font-size:11px;color:#9aa6ba}
 .tlabel .p{font-weight:700;font-size:13px}.tlabel .p.up{color:#4ade80}.tlabel .p.down{color:#f87171}
 .hint3d{position:absolute;right:14px;bottom:10px;font-size:11px;color:#6b7891;pointer-events:none}
+
+.tlabel.neon{background:rgba(10,8,46,.86);border:1.5px solid var(--c);box-shadow:0 0 14px var(--c),inset 0 0 8px rgba(255,255,255,.05);padding:5px 10px;border-radius:8px}
+.tlabel.neon .n{color:var(--c);text-transform:uppercase;letter-spacing:.06em;font-size:12px;text-shadow:0 0 8px var(--c)}
+.tlabel .st{font-size:11px;color:#d6dcff}
+.tlabel.neon .p{font-size:13px}
+.tlabel.treasury{--c:#ffe08a;border:1.5px solid #ffe08a;box-shadow:0 0 18px #ffcf5a;background:rgba(20,14,50,.88);padding:7px 14px}
+.tlabel.treasury .n{color:#ffe08a;font-size:12px;letter-spacing:.08em}
+.tlabel .big{font-size:24px;font-weight:800;color:#fff}.tlabel .big.up,.tlabel .up{color:#4dff94}.tlabel .big.down,.tlabel .down{color:#ff5c8d}

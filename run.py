@@ -5,7 +5,8 @@ As an app:     double-click OptionsBots.exe
 
 Options:  --demo / --live   override the mode
           --reset           wipe trade history for the chosen mode and start fresh
-          --no-browser      don't open the dashboard automatically
+          --no-browser      don't open any window (headless, for servers)
+          --browser         open the dashboard in your web browser instead of its own window
 """
 from __future__ import annotations
 
@@ -86,8 +87,8 @@ def restart(exit_only: bool = False):
     logging.getLogger("app").info("restarting")
     if not exit_only:
         cmd = [sys.executable, "--no-browser"] if FROZEN else [sys.executable, str(RES / "run.py"), "--no-browser"]
-        kw = {"creationflags": 0x00000010} if sys.platform == "win32" else {}  # new console window on Windows
-        threading.Timer(1.0, lambda: subprocess.Popen(cmd, **kw)).start()
+        cmd = [c for c in cmd if c != "--no-browser"]
+        threading.Timer(1.0, lambda: subprocess.Popen(cmd)).start()
         threading.Timer(1.5, lambda: os._exit(0)).start()
     else:
         threading.Timer(0.5, lambda: os._exit(0)).start()
@@ -106,10 +107,13 @@ def main():
     g.add_argument("--live", action="store_true")
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--browser", action="store_true")
     args = ap.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s",
-                        handlers=[logging.StreamHandler(), logging.FileHandler(HOME / "bots.log")])
+    handlers = [logging.FileHandler(HOME / "bots.log")]
+    if sys.stderr:  # the windowed .exe has no console
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s", handlers=handlers)
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     load_env()
     cfg = load_config()
@@ -120,7 +124,8 @@ def main():
     # Already running? Just open the dashboard.
     if port_in_use(host, port):
         print("Options Bots is already running. Opening the dashboard.")
-        webbrowser.open(url)
+        if not args.no_browser:
+            webbrowser.open(url)
         return
 
     s = app_settings.load()
@@ -145,13 +150,44 @@ def main():
     import uvicorn
     from dashboard.app import create_app
 
-    print(f"\n  Options Bots v{VERSION} ({mode} mode)\n  Dashboard: {url}\n  Close this window to stop the bots.\n")
-    if not args.no_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart), host=host, port=port,
+                                           log_level="warning", log_config=None))
+    web = threading.Thread(target=server.run, daemon=True, name="web")
+    web.start()
+    for _ in range(100):
+        if port_in_use(host, port):
+            break
+        threading.Event().wait(0.1)
+    print(f"\n  Options Bots v{VERSION} ({mode} mode)\n  Dashboard: {url}\n")
+
     try:
-        uvicorn.run(create_app(engine, updater, restart), host=host, port=port, log_level="warning", log_config=None)
+        if args.no_browser:
+            web.join()
+        elif args.browser or not open_window(url):
+            print("  Close this window (or press Ctrl+C) to stop the bots.\n")
+            webbrowser.open(url)
+            web.join()
+    except KeyboardInterrupt:
+        pass
     finally:
         stop.set()
+        os._exit(0)
+
+
+def open_window(url: str) -> bool:
+    """Show the dashboard in its own app window. Returns False if that isn't possible."""
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        webview.create_window(f"Options Bots v{VERSION}", url, width=1500, height=960, min_size=(1000, 680),
+                              background_color="#0C0F14", text_select=True)
+        webview.start()
+        return True
+    except Exception as e:
+        logging.getLogger("app").warning("app window failed (%s), using the browser", e)
+        return False
 
 
 if __name__ == "__main__":

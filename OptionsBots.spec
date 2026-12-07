@@ -1,7 +1,7 @@
 # Build the single-file app:  pyinstaller OptionsBots.spec
 from PyInstaller.utils.hooks import collect_submodules
 
-hidden = collect_submodules("alpaca") + collect_submodules("uvicorn") + ["tzdata"]
+hidden = collect_submodules("alpaca") + collect_submodules("uvicorn") + collect_submodules("webview") + ["tzdata", "clr"]
 
 a = Analysis(
     ["run.py"],
@@ -14,7 +14,7 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, [],
     name="OptionsBots",
-    console=True,      # the black window shows what the bots are doing; close it to stop
+    console=False,     # the app opens in its own window; close it to stop the bots
     upx=False,
     icon=None,
 )
