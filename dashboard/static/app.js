@@ -286,3 +286,47 @@ function tickClocks() {
   }
 }
 tickClocks(); setInterval(tickClocks, 1000);
+
+// ---------- session reports ----------
+function mdToHtml(md) {
+  const out = []; let table = null;
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|\s)_(.+?)_(?=\s|$)/g, "$1<i>$2</i>");
+  for (const line of md.split("\n")) {
+    if (line.startsWith("|")) {
+      const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+      if (cells.every((c) => /^-+$/.test(c))) continue;
+      if (!table) { table = []; out.push({ table }); }
+      table.push(cells); continue;
+    }
+    table = null;
+    if (line.startsWith("# ")) out.push(`<h1>${inline(line.slice(2))}</h1>`);
+    else if (line.startsWith("## ")) out.push(`<h2>${inline(line.slice(3))}</h2>`);
+    else if (line.startsWith("- ")) out.push(`<li>${inline(line.slice(2))}</li>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  return out.map((o) => typeof o === "string" ? o : `<table>${o.table.map((r, i) => `<tr>${r.map((c) => i ? `<td>${inline(c)}</td>` : `<th>${inline(c)}</th>`).join("")}</tr>`).join("")}</table>`).join("");
+}
+async function renderSessions() {
+  const d = await api("/api/sessions");
+  $("sessFolder").textContent = "Saved in: " + d.folder;
+  const rows = d.sessions;
+  $("sessions").tBodies[0].innerHTML = rows.length ? rows.map((r) => {
+    const o = r.overall, a = r.account;
+    const best = Object.entries(r.by_bot).filter(([, v]) => v.trades).sort((x, y) => y[1].pnl - x[1].pnl)[0];
+    const started = new Date(r.started).toLocaleString("en-AU", { timeZone: "Australia/Sydney", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+    return `<tr data-session="${esc(r.session)}"><td>${started} ${r.session === d.current ? '<span class="live-tag">this session</span>' : ""}</td>
+      <td>${esc(r.mode)}${r.prices === "simulated" ? " (simulated)" : ""}</td><td>v${esc(r.version)}</td><td>${o.trades}</td>
+      <td>${o.win_rate === null ? "–" : o.win_rate + "%"}</td><td class="${cls(o.pnl)}"><b>${money(o.pnl, true)}</b></td>
+      <td>${o.profit_factor ?? "–"}</td><td>${money(a.max_drawdown)} (${a.max_drawdown_pct}%)</td>
+      <td>${best ? esc(best[0]) + " " + money(best[1].pnl, true) : "–"}</td><td class="muted">view ›</td></tr>`;
+  }).join("") : `<tr><td colspan="10" class="muted">No sessions yet</td></tr>`;
+}
+$("sessions").addEventListener("click", async (e) => {
+  const tr = e.target.closest("tr[data-session]"); if (!tr) return;
+  try { const r = await api(`/api/sessions/${encodeURIComponent(tr.dataset.session)}/summary`); $("reportBody").innerHTML = mdToHtml(r.markdown); $("reportModal").hidden = false; }
+  catch (err) { toast(err.message); }
+});
+$("closeReport").addEventListener("click", () => ($("reportModal").hidden = true));
+$("reportModal").addEventListener("click", (e) => { if (e.target.id === "reportModal") $("reportModal").hidden = true; });
+$("openSessions").addEventListener("click", async () => { try { await api("/api/sessions/open-folder", {}); } catch (err) { toast(err.message); } });
+renderSessions().catch(() => {}); setInterval(() => renderSessions().catch(() => {}), 30000);

@@ -26,6 +26,7 @@ from bots import settings as app_settings
 from bots.broker import AlpacaPaperBroker, SimBroker
 from bots.data import AlpacaData, DemoData, ReplayData, simulated_history
 from bots.market_hours import MarketClock
+from bots.sessions import SessionRecorder
 from bots.engine import Engine
 from bots.paths import FROZEN, HOME, RES
 from bots.risk import RiskManager
@@ -74,6 +75,8 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
     symbols = [b["symbol"].upper() for b in cfg["bots"]]
     (HOME / "data").mkdir(exist_ok=True)
     db = HOME / "data" / f"{mode}.db"
+    if mode == "replay":
+        reset = True  # every replay is a fresh test run (its results live on in the session reports)
     if reset and db.exists():
         db.unlink()
     if mode == "demo" and db.exists():
@@ -87,8 +90,6 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
         except Exception:
             pass
     store = Store(str(db))
-    if mode == "replay":
-        reset = True  # every replay is a fresh test run
     if mode == "demo":
         fast = float(os.environ.get("OPTIONSBOTS_FAST_DEMO", "0") or 0)  # testing only
         data = DemoData(symbols, loop_seconds=5, fast=fast > 0, seconds_per_minute=fast)
@@ -122,9 +123,18 @@ def fresh_env() -> dict:
     return env
 
 
+SESSION = None
+
+
+def finish_session():
+    if SESSION:
+        SESSION.finish()
+
+
 def restart(exit_only: bool = False):
     """Start a fresh copy of the app (unless exit_only) and quit this one."""
     logging.getLogger("app").info("restarting")
+    finish_session()
     if not exit_only:
         cmd = [sys.executable, "--no-browser"] if FROZEN else [sys.executable, str(RES / "run.py"), "--no-browser"]
         cmd = [c for c in cmd if c != "--no-browser"]
@@ -203,6 +213,13 @@ def main():
     engine.mode = mode
     engine.notice = notice
     engine.market_clock = MarketClock(*keys())
+    global SESSION
+    SESSION = SessionRecorder(engine, mode, notice)
+    engine.session = SESSION
+    try:
+        SESSION.save()
+    except Exception as e:
+        logging.getLogger("app").warning("couldn't create session report: %s", e)
 
     stop = threading.Event()
     threading.Thread(target=engine.run, args=(stop,), daemon=True, name="engine").start()
@@ -214,6 +231,7 @@ def main():
                       enabled_fn=lambda: app_settings.load().get("auto_update", True),
                       safe_to_restart_fn=safe_to_restart, restart_fn=restart)
     threading.Thread(target=updater.loop, args=(stop,), daemon=True, name="updater").start()
+    threading.Thread(target=SESSION.loop, args=(stop, 60), daemon=True, name="sessions").start()
 
     import uvicorn
     from dashboard.app import create_app
@@ -239,6 +257,7 @@ def main():
         pass
     finally:
         stop.set()
+        finish_session()
         os._exit(0)
 
 
@@ -249,6 +268,10 @@ def open_window(url: str) -> bool:
     except Exception:
         return False
     try:
+        try:
+            webview.settings["ALLOW_DOWNLOADS"] = True
+        except Exception:
+            pass
         webview.create_window(f"Options Bots v{VERSION}", url, width=1500, height=960, min_size=(1000, 680),
                               background_color="#0C0F14", text_select=True)
         webview.start()

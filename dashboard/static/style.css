@@ -153,3 +153,14 @@ h2{font-size:15px;margin:0}
 @keyframes drop{from{transform:translate(-50%,-30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
 .top{flex-wrap:wrap}
 .mkt.replay{background:#1d1640;border-color:#7c5cff}.mkt.replay .ms{font-size:15px}
+
+/* ---------- session reports ---------- */
+#sessions tbody tr{cursor:pointer}#sessions tbody tr:hover{background:var(--panel2)}
+.live-tag{font-size:11px;color:#86efac;border:1px solid #1f5134;border-radius:999px;padding:1px 7px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:60;display:grid;place-items:center}
+.mbox{background:var(--panel);border:1px solid var(--line);border-radius:14px;max-width:1000px;width:92vw;max-height:86vh;overflow:auto;padding:22px 26px;position:relative}
+.mclose{position:sticky;top:0;float:right}
+.md h1{font-size:20px}.md h2{font-size:15px;margin-top:22px}.md table{border-collapse:collapse;width:100%;font-size:12.5px;margin:6px 0}
+.md th,.md td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}.md li{margin:3px 0}
+a.btn{text-decoration:none;display:inline-block}
+.modal[hidden],[hidden]{display:none!important}

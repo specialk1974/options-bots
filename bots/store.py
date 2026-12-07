@@ -60,6 +60,16 @@ class Store:
         out[-1] = rows[-1]
         return out
 
+    def equity_rowid(self) -> int:
+        with self.lock:
+            r = self.db.execute("SELECT MAX(rowid) AS m FROM equity").fetchone()
+        return r["m"] or 0
+
+    def equity_since(self, rowid: int) -> list[dict]:
+        with self.lock:
+            return [{"ts": r["ts"], "equity": r["equity"]}
+                    for r in self.db.execute("SELECT ts, equity FROM equity WHERE rowid > ? ORDER BY rowid", (rowid,))]
+
     def last_equity_time(self) -> str | None:
         with self.lock:
             r = self.db.execute("SELECT ts FROM equity ORDER BY rowid DESC LIMIT 1").fetchone()

@@ -45,6 +45,48 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
         app_settings.save(clean)
         return {"ok": True}
 
+    @app.get("/api/sessions")
+    def sessions():
+        from bots import sessions as S
+        cur = None
+        if getattr(engine, "session", None):
+            r = engine.session.save()
+            cur = r["session"]
+        return {"current": cur, "folder": str(S.ROOT), "sessions": S.list_sessions()}
+
+    @app.get("/api/sessions/{name}/summary")
+    def session_summary(name: str):
+        from bots import sessions as S
+        f = (S.ROOT / name / "summary.md")
+        if "/" in name or ".." in name or not f.exists():
+            raise HTTPException(404, "no such session")
+        return {"markdown": f.read_text(encoding="utf-8")}
+
+    @app.get("/api/sessions/export")
+    def sessions_export():
+        from fastapi.responses import Response
+        from bots import sessions as S
+        if getattr(engine, "session", None):
+            engine.session.save()
+        return Response(S.export_zip(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="options-bots-sessions.zip"'})
+
+    @app.post("/api/sessions/open-folder")
+    def sessions_open_folder():
+        import os, subprocess, sys
+        from bots import sessions as S
+        S.ROOT.mkdir(parents=True, exist_ok=True)
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(S.ROOT))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(S.ROOT)])
+            else:
+                subprocess.Popen(["xdg-open", str(S.ROOT)])
+        except Exception as e:
+            raise HTTPException(500, f"couldn't open the folder: {e}")
+        return {"ok": True, "folder": str(S.ROOT)}
+
     @app.post("/api/update/check")
     def check_update():
         if updater:
