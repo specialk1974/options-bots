@@ -1,0 +1,8 @@
+.venv/
+.env
+data/
+bots.log
+settings.json
+__pycache__/
+build/
+dist/

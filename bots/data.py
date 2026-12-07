@@ -1,0 +1,232 @@
+"""Market data sources.
+
+DemoData   - fake but realistic prices on a fast clock (1 market minute per second by
+             default). Lets you watch the bots and dashboard work any time, no keys needed.
+AlpacaData - real SPY/QQQ/IWM prices and real option quotes from Alpaca.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import random
+import time as _time
+from datetime import date, datetime, time, timedelta
+
+from .models import OptionQuote
+from .util import ET, bs_price, occ_symbol, parse_occ
+
+log = logging.getLogger("data")
+
+MARKET_OPEN = time(9, 30)
+MARKET_CLOSE = time(16, 0)
+
+
+def _add_weekdays(d: date, n: int) -> date:
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    while n > 0:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n -= 1
+    return d
+
+
+class DemoData:
+    is_demo = True
+    START_PRICES = {"SPY": 600.0, "QQQ": 520.0, "IWM": 230.0}
+
+    def __init__(self, symbols: list[str], seconds_per_minute: float = 1.0, iv: float = 0.18, seed: int | None = None,
+                 resume_after: datetime | None = None):
+        self.symbols = sorted(set(symbols))
+        self.speed = seconds_per_minute
+        self.iv = iv
+        self.rng = random.Random(seed)
+        d = _add_weekdays(datetime.now(ET).date(), 0)
+        if resume_after is not None:  # carry on the demo calendar from the last session
+            d = max(d, _add_weekdays(resume_after.astimezone(ET).date(), 1))
+        self.clock = datetime.combine(d, MARKET_OPEN, ET)
+        self.price = {s: self.START_PRICES.get(s, 100.0) for s in self.symbols}
+        self.drift = {s: 0.0 for s in self.symbols}
+        self._bars: dict[str, list[dict]] = {s: [] for s in self.symbols}
+        self.sigma_min = 0.20 / math.sqrt(252 * 390)
+
+    # clock ------------------------------------------------------------
+    def now(self) -> datetime:
+        return self.clock
+
+    def market_open(self) -> bool:
+        t = self.clock.time()
+        return self.clock.weekday() < 5 and MARKET_OPEN <= t < MARKET_CLOSE
+
+    def step(self, sleep: bool = True) -> None:
+        if sleep and self.speed > 0:
+            _time.sleep(self.speed)
+        if self.clock.time() >= MARKET_CLOSE:
+            nd = _add_weekdays(self.clock.date(), 1)
+            self.clock = datetime.combine(nd, MARKET_OPEN, ET)
+            self._bars = {s: [] for s in self.symbols}
+            return
+        for s in self.symbols:
+            if self.rng.random() < 0.04:  # trend regime changes now and then
+                self.drift[s] = self.rng.uniform(-0.5, 0.5) * self.sigma_min
+            o = self.price[s]
+            r = self.drift[s] + self.sigma_min * self.rng.gauss(0, 1)
+            c = o * math.exp(r)
+            h = max(o, c) * (1 + abs(self.rng.gauss(0, 1)) * self.sigma_min * 0.4)
+            l = min(o, c) * (1 - abs(self.rng.gauss(0, 1)) * self.sigma_min * 0.4)
+            self._bars[s].append({"t": self.clock, "o": o, "h": h, "l": l, "c": c,
+                                  "v": self.rng.randint(50_000, 300_000)})
+            self.price[s] = c
+        self.clock += timedelta(minutes=1)
+
+    # prices -----------------------------------------------------------
+    def bars(self, symbol: str) -> list[dict]:
+        return self._bars.get(symbol, [])
+
+    def last_price(self, symbol: str) -> float:
+        return self.price[symbol]
+
+    # options ----------------------------------------------------------
+    def expiry_for(self, symbol: str, dte: int) -> date:
+        return _add_weekdays(self.clock.date(), dte)
+
+    def _quote(self, sym: str) -> OptionQuote:
+        root, expiry, right, strike = parse_occ(sym)
+        exp_dt = datetime.combine(expiry, MARKET_CLOSE, ET)
+        T = max((exp_dt - self.clock).total_seconds(), 60) / (365 * 24 * 3600)
+        S = self.price[root]
+        skew = 1 + 0.6 * max(0.0, (S - strike) / S) * 10 if right == "P" else 1.0
+        mid, delta = bs_price(S, strike, T, 0.04, self.iv * skew, right)
+        spread = max(0.01, round(mid * 0.03, 2))
+        bid = max(0.0, round(mid - spread / 2, 2))
+        ask = round(max(mid + spread / 2, bid + 0.01), 2)
+        return OptionQuote(sym, bid, ask, delta)
+
+    def option_chain(self, symbol: str, expiry: date, right: str, lo: float, hi: float) -> list[OptionQuote]:
+        out = []
+        k = math.ceil(lo)
+        while k <= hi:
+            out.append(self._quote(occ_symbol(symbol, expiry, right, k)))
+            k += 1
+        return out
+
+    def option_quotes(self, symbols: list[str]) -> dict[str, OptionQuote]:
+        return {s: self._quote(s) for s in symbols}
+
+
+class AlpacaData:
+    is_demo = False
+
+    def __init__(self, symbols: list[str], api_key: str, secret_key: str, loop_seconds: float = 15,
+                 stock_feed: str = "iex", options_feed: str = "indicative"):
+        from alpaca.data.enums import DataFeed, OptionsFeed
+        from alpaca.data.historical import OptionHistoricalDataClient, StockHistoricalDataClient
+        from alpaca.trading.client import TradingClient
+
+        if not api_key or not secret_key:
+            raise SystemExit("Live mode needs Alpaca paper API keys. Put them in .env (see README).")
+        self.symbols = sorted(set(symbols))
+        self.loop_seconds = loop_seconds
+        self.stock = StockHistoricalDataClient(api_key, secret_key)
+        self.opt = OptionHistoricalDataClient(api_key, secret_key)
+        self.trading = TradingClient(api_key, secret_key, paper=True)
+        self.stock_feed = DataFeed(stock_feed)
+        self.options_feed = OptionsFeed(options_feed)
+        self._bars: dict[str, list[dict]] = {s: [] for s in self.symbols}
+        self._last: dict[str, float] = {}
+        self._clock_cache: tuple[float, bool] = (0.0, False)
+        self._expiries: dict[tuple[str, date], list[date]] = {}
+        self._first = True
+
+    def now(self) -> datetime:
+        return datetime.now(ET)
+
+    def market_open(self) -> bool:
+        ts, is_open = self._clock_cache
+        if _time.time() - ts > 60:
+            try:
+                is_open = bool(self.trading.get_clock().is_open)
+            except Exception as e:  # network hiccup: keep the old answer
+                log.warning("clock check failed: %s", e)
+            self._clock_cache = (_time.time(), is_open)
+        return is_open
+
+    def step(self, sleep: bool = True) -> None:
+        if sleep and not self._first:
+            _time.sleep(self.loop_seconds)
+        self._first = False
+        from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
+        from alpaca.data.timeframe import TimeFrame
+
+        today = self.now().date()
+        start = datetime.combine(today, MARKET_OPEN, ET)
+        try:
+            bs = self.stock.get_stock_bars(StockBarsRequest(
+                symbol_or_symbols=self.symbols, timeframe=TimeFrame.Minute, start=start, feed=self.stock_feed))
+            for s in self.symbols:
+                rows = bs.data.get(s, [])
+                self._bars[s] = [{"t": b.timestamp.astimezone(ET), "o": b.open, "h": b.high, "l": b.low,
+                                  "c": b.close, "v": b.volume} for b in rows]
+            trades = self.stock.get_stock_latest_trade(StockLatestTradeRequest(
+                symbol_or_symbols=self.symbols, feed=self.stock_feed))
+            for s, t in trades.items():
+                self._last[s] = float(t.price)
+        except Exception as e:
+            log.warning("price refresh failed: %s", e)
+
+    def bars(self, symbol: str) -> list[dict]:
+        return self._bars.get(symbol, [])
+
+    def last_price(self, symbol: str) -> float:
+        if symbol in self._last:
+            return self._last[symbol]
+        b = self._bars.get(symbol)
+        return b[-1]["c"] if b else 0.0
+
+    def expiry_for(self, symbol: str, dte: int) -> date:
+        """The dte-th listed expiration from today (0 = nearest, 1 = next one, ...)."""
+        from alpaca.trading.requests import GetOptionContractsRequest
+
+        today = self.now().date()
+        key = (symbol, today)
+        if key not in self._expiries:
+            px = self.last_price(symbol) or 0
+            req = GetOptionContractsRequest(
+                underlying_symbols=[symbol], expiration_date_gte=today,
+                expiration_date_lte=today + timedelta(days=14),
+                strike_price_gte=str(round(px * 0.99, 0)) if px else None,
+                strike_price_lte=str(round(px * 1.01, 0)) if px else None,
+                limit=1000)
+            res = self.trading.get_option_contracts(req)
+            exps = sorted({c.expiration_date for c in res.option_contracts or []})
+            if not exps:
+                raise RuntimeError(f"no option expirations found for {symbol}")
+            self._expiries[key] = exps
+        exps = self._expiries[key]
+        return exps[min(dte, len(exps) - 1)]
+
+    def option_chain(self, symbol: str, expiry: date, right: str, lo: float, hi: float) -> list[OptionQuote]:
+        from alpaca.data.requests import OptionChainRequest
+        from alpaca.trading.enums import ContractType
+
+        res = self.opt.get_option_chain(OptionChainRequest(
+            underlying_symbol=symbol, feed=self.options_feed,
+            type=ContractType.CALL if right == "C" else ContractType.PUT,
+            expiration_date=expiry, strike_price_gte=lo, strike_price_lte=hi))
+        out = []
+        for sym, snap in res.items():
+            q = snap.latest_quote
+            if q is None or not q.ask_price:
+                continue
+            delta = snap.greeks.delta if getattr(snap, "greeks", None) else None
+            out.append(OptionQuote(sym, float(q.bid_price or 0), float(q.ask_price), delta))
+        return sorted(out, key=lambda q: q.strike)
+
+    def option_quotes(self, symbols: list[str]) -> dict[str, OptionQuote]:
+        from alpaca.data.requests import OptionLatestQuoteRequest
+
+        if not symbols:
+            return {}
+        res = self.opt.get_option_latest_quote(OptionLatestQuoteRequest(
+            symbol_or_symbols=symbols, feed=self.options_feed))
+        return {s: OptionQuote(s, float(q.bid_price or 0), float(q.ask_price or 0)) for s, q in res.items()}

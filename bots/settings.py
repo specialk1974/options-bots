@@ -1,0 +1,40 @@
+"""App settings you can change from the dashboard (saved in HOME/settings.json).
+They override config.yaml / .env so you never need to edit files by hand."""
+from __future__ import annotations
+
+import json
+import os
+
+from .paths import HOME
+
+FILE = HOME / "settings.json"
+KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "github_token", "auto_update")
+
+
+def load() -> dict:
+    try:
+        return json.loads(FILE.read_text())
+    except Exception:
+        return {}
+
+
+def save(changes: dict) -> dict:
+    s = load()
+    for k, v in changes.items():
+        if k in KEYS:
+            s[k] = v
+    FILE.write_text(json.dumps(s, indent=2))
+    try:
+        os.chmod(FILE, 0o600)
+    except OSError:
+        pass
+    return s
+
+
+def public(s: dict) -> dict:
+    """Safe to show in the browser: secrets are masked."""
+    def mask(v):
+        return ("•" * 6 + v[-4:]) if v else ""
+    return {"mode": s.get("mode"), "auto_update": s.get("auto_update", True),
+            "alpaca_api_key": mask(s.get("alpaca_api_key", "")), "alpaca_secret_key": mask(s.get("alpaca_secret_key", "")),
+            "github_token": mask(s.get("github_token", ""))}

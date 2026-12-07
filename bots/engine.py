@@ -1,0 +1,373 @@
+"""The coordinator: runs all five bots on one clock, shares one risk manager and one
+account, and keeps the numbers the dashboard shows."""
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import traceback
+from collections import deque
+from datetime import datetime, timedelta
+
+from .models import Leg, Position
+from .risk import RiskManager
+from .store import Store
+from .strategies import STRATEGIES
+from .strategies.base import Context, in_window
+from .util import parse_hhmm
+
+log = logging.getLogger("engine")
+
+
+class Bot:
+    def __init__(self, cfg: dict, strategy_defaults: dict, saved: dict):
+        self.id = cfg["id"]
+        self.name = cfg.get("name", self.id)
+        self.symbol = cfg["symbol"].upper()
+        self.allocation = float(cfg["allocation"])
+        self.strategy_name = saved.get("strategy", cfg["strategy"])
+        self.paused = saved.get("paused", not cfg.get("enabled", True))
+        self.overrides = cfg.get("overrides", {}) or {}
+        self.strategy_defaults = strategy_defaults
+        self.position: Position | None = None
+        self.status = "Starting"
+        self.last_action = ""
+        self.trades_today = 0
+        self.last_exit: datetime | None = None
+        self._strats = {}
+
+    def strategy(self, name: str | None = None):
+        name = name or self.strategy_name
+        if name not in self._strats:
+            self._strats[name] = STRATEGIES[name]()
+        return self._strats[name]
+
+    def params(self, name: str | None = None) -> dict:
+        name = name or self.strategy_name
+        p = dict(STRATEGIES[name].defaults)
+        p.update(self.strategy_defaults.get(name, {}) or {})
+        p.update(self.overrides.get(name, {}) or {})
+        return p
+
+
+class Engine:
+    def __init__(self, cfg: dict, data, broker, store: Store, risk: RiskManager):
+        self.cfg = cfg
+        self.data = data
+        self.broker = broker
+        self.store = store
+        self.risk = risk
+        self.lock = threading.RLock()
+        self.flatten_time = parse_hhmm(cfg.get("flatten_time", "15:55"))
+        saved = store.get("bots", {}) or {}
+        sd = cfg.get("strategy_defaults", {}) or {}
+        self.bots = [Bot(b, sd, saved.get(b["id"], {})) for b in cfg["bots"]]
+        self.by_id = {b.id: b for b in self.bots}
+        for bot_id, pos in store.positions().items():
+            if bot_id in self.by_id:
+                self.by_id[bot_id].position = pos
+        self.events: deque = deque(maxlen=150)
+        self.day = None
+        self.day_start_realized: dict[str, float] = {}
+        self.last_equity_minute = None
+        self.running = True
+        self.error = ""
+
+    # ---------------------------------------------------------------- accounting
+    def realized(self, bot_id: str | None = None) -> float:
+        return sum(t["pnl"] for t in self.store.trades() if bot_id is None or t["bot_id"] == bot_id)
+
+    def _trades_on(self, day) -> list[dict]:
+        return [t for t in self.store.trades() if t["closed_at"][:10] == day.isoformat()]
+
+    def bot_day_pnl(self, bot: Bot) -> float:
+        r = sum(t["pnl"] for t in self._trades_on(self.data.now().date()) if t["bot_id"] == bot.id)
+        return r + (bot.position.unrealized if bot.position else 0.0)
+
+    def starting_balance(self) -> float:
+        return float(self.cfg.get("starting_balance", sum(b.allocation for b in self.bots)))
+
+    def equity(self) -> float:
+        return self.starting_balance() + self.realized() + sum(b.position.unrealized for b in self.bots if b.position)
+
+    def bot_buying_power(self, bot: Bot) -> float:
+        return bot.allocation + self.realized(bot.id) - (bot.position.max_loss if bot.position else 0)
+
+    def note(self, bot: Bot | None, msg: str, level: str = "info"):
+        ts = self.data.now()
+        self.events.appendleft({"ts": ts.isoformat(), "bot": bot.name if bot else "System", "msg": msg, "level": level})
+        log.info("[%s] %s", bot.name if bot else "System", msg)
+
+    def save_bot_settings(self):
+        self.store.set("bots", {b.id: {"strategy": b.strategy_name, "paused": b.paused} for b in self.bots})
+
+    def save_risk(self):
+        s = self.risk.s
+        self.store.set("risk", {k: getattr(s, k) for k in ("kill_switch_enabled", "kill_switch_engaged",
+                                                            "loss_cap_enabled", "max_daily_loss",
+                                                            "per_bot_max_daily_loss", "flatten_on_cap")})
+
+    # ---------------------------------------------------------------- main loop
+    def run(self, stop: threading.Event):
+        self.note(None, f"Engine started: {'DEMO market data' if self.data.is_demo else 'LIVE market data'}, "
+                        f"broker={self.broker.name}, balance ${self.starting_balance():,.0f}")
+        while not stop.is_set():
+            try:
+                self.data.step()
+                self.tick()
+                self.error = ""
+            except Exception as e:
+                self.error = str(e)
+                log.error("tick failed: %s\n%s", e, traceback.format_exc())
+
+    def tick(self):
+        now = self.data.now()
+        with self.lock:
+            if self.day != now.date():
+                self.day = now.date()
+                for b in self.bots:
+                    b.trades_today = 0
+                    b.last_exit = None
+                self.risk.new_day()
+            market_open = self.data.market_open()
+            # mark open positions
+            syms = [l.symbol for b in self.bots if b.position for l in b.position.legs]
+            quotes = self.data.option_quotes(syms) if syms else {}
+            for b in self.bots:
+                if b.position:
+                    px = self.broker.close_price(b.position, quotes)
+                    if px is not None:
+                        b.position.mark = px
+            # account-wide loss cap
+            day_pnl = sum(self.bot_day_pnl(b) for b in self.bots)
+            if self.risk.update_account(day_pnl):
+                self.note(None, f"Daily loss cap hit (${day_pnl:,.0f}). New trades stopped.", "warn")
+            for b in self.bots:
+                try:
+                    self._run_bot(b, now, market_open, quotes)
+                except Exception as e:
+                    b.status = "Error"
+                    b.last_action = str(e)[:160]
+                    log.error("%s failed: %s\n%s", b.name, e, traceback.format_exc())
+            minute = now.replace(second=0, microsecond=0)
+            if market_open and minute != self.last_equity_minute:
+                self.last_equity_minute = minute
+                self.store.add_equity(now, round(self.equity(), 2))
+
+    def _run_bot(self, bot: Bot, now: datetime, market_open: bool, quotes):
+        pos = bot.position
+        bars = self.data.bars(bot.symbol)
+        price = self.data.last_price(bot.symbol)
+        if pos:
+            p = bot.params(pos.strategy)
+            ctx = Context(now, bot.symbol, bars, price, self.data, p)
+            reason = self.risk.must_flatten_all()
+            if not reason and self.risk.bot_over_cap(self.bot_day_pnl(bot)):
+                reason = "bot daily loss cap"
+            if not reason and market_open and now.time() >= self.flatten_time:
+                reason = "end of day"
+            if not reason and market_open:
+                reason = bot.strategy(pos.strategy).exit(ctx, pos)
+            if reason and market_open:
+                self.close(bot, reason)
+            else:
+                bot.status = "In trade"
+            return
+
+        if not market_open:
+            bot.status = "Market closed"
+            return
+        if bot.paused:
+            bot.status = "Paused"
+            return
+        p = bot.params()
+        ok, why = self.risk.can_open(self.bot_day_pnl(bot))
+        if not ok:
+            bot.status = why
+            return
+        if not in_window(now, p["entry_start"], p["entry_end"]):
+            bot.status = "Outside entry window"
+            return
+        if bot.trades_today >= p["max_trades_per_day"]:
+            bot.status = "Done for today (max trades)"
+            return
+        if bot.last_exit and now - bot.last_exit < timedelta(minutes=p["cooldown_minutes"]):
+            bot.status = "Cooling down"
+            return
+        bot.status = "Scanning"
+        strat = bot.strategy()
+        ctx = Context(now, bot.symbol, bars, price, self.data, p)
+        sig = strat.entry(ctx)
+        if not sig:
+            return
+        plan = strat.plan(ctx, sig)
+        if not plan:
+            bot.last_action = f"Signal ({sig.reason}) but no good contract found"
+            return
+        self.open(bot, plan, sig.reason, p, now)
+
+    # ---------------------------------------------------------------- orders
+    def open(self, bot: Bot, plan, reason: str, p: dict, now: datetime):
+        price = self.broker.open_price(plan.legs)
+        bp = self.bot_buying_power(bot)
+        if plan.kind == "long_option":
+            per_contract = price * 100
+            if per_contract <= 0:
+                return
+            qty = math.floor(min(bot.allocation * p["size_pct"], bp) / per_contract)
+            max_loss_each = per_contract
+        else:
+            width = abs(plan.legs[0][0].strike - plan.legs[1][0].strike)
+            max_loss_each = (width - price) * 100
+            if max_loss_each <= 0:
+                return
+            qty = math.floor(min(bot.allocation * p["risk_pct"], bp) / max_loss_each)
+        qty = min(qty, int(p["max_contracts"]))
+        if qty < 1:
+            bot.last_action = "Signal but not enough buying power for 1 contract"
+            return
+        pos = Position(bot_id=bot.id, strategy=bot.strategy_name, kind=plan.kind, direction=plan.direction,
+                       legs=[Leg(q.symbol, side) for q, side in plan.legs], qty=qty, entry_price=price,
+                       opened_at=now, description=plan.description, max_loss=max_loss_each * qty, mark=price,
+                       meta={"entry_reason": reason, "underlying_at_entry": round(self.data.last_price(bot.symbol), 2)})
+        self.broker.submit_open(pos)
+        bot.position = pos
+        bot.trades_today += 1
+        bot.status = "In trade"
+        self.store.save_position(pos)
+        verb = f"@ ${price:.2f} debit" if plan.kind == "long_option" else f"for ${price:.2f} credit"
+        bot.last_action = f"Opened {qty}x {plan.description} {verb}"
+        self.note(bot, f"OPEN {qty}x {plan.description} {verb}. Why: {reason}")
+
+    def close(self, bot: Bot, reason: str):
+        pos = bot.position
+        if not pos:
+            return
+        quotes = self.data.option_quotes([l.symbol for l in pos.legs])
+        px = self.broker.close_price(pos, quotes)
+        if px is None:
+            px = pos.mark
+        pos.mark = px
+        pnl = round(pos.unrealized - self.broker.fees(pos), 2)
+        self.broker.submit_close(pos)
+        now = self.data.now()
+        self.store.add_trade(pos, bot.symbol, px, pnl, now, reason)
+        self.store.delete_position(bot.id)
+        bot.position = None
+        bot.last_exit = now
+        bot.status = "Scanning"
+        bot.last_action = f"Closed {pos.description}: {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} ({reason})"
+        self.note(bot, f"CLOSE {pos.description} {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f}. Why: {reason}",
+                  "win" if pnl >= 0 else "loss")
+
+    # ---------------------------------------------------------------- dashboard actions
+    def set_strategy(self, bot_id: str, name: str):
+        if name not in STRATEGIES:
+            raise ValueError(f"unknown strategy {name}")
+        with self.lock:
+            bot = self.by_id[bot_id]
+            old = bot.strategy_name
+            bot.strategy_name = name
+            self.save_bot_settings()
+            self.note(bot, f"Strategy switched {STRATEGIES[old].label} -> {STRATEGIES[name].label}"
+                           + (" (open trade keeps its original rules)" if bot.position else ""))
+
+    def set_paused(self, bot_id: str, paused: bool):
+        with self.lock:
+            bot = self.by_id[bot_id]
+            bot.paused = paused
+            self.save_bot_settings()
+            self.note(bot, "Paused (no new trades)" if paused else "Resumed")
+
+    def manual_close(self, bot_id: str):
+        with self.lock:
+            bot = self.by_id[bot_id]
+            if bot.position:
+                self.close(bot, "closed by you")
+
+    def kill(self) -> bool:
+        with self.lock:
+            if not self.risk.engage_kill_switch():
+                return False
+            for b in self.bots:
+                if b.position:
+                    self.close(b, "kill switch")
+            self.save_risk()
+            self.note(None, "KILL SWITCH ENGAGED: all positions closed, no new trades.", "warn")
+            return True
+
+    def update_risk(self, changes: dict):
+        with self.lock:
+            for k, v in changes.items():
+                if hasattr(self.risk.s, k) and k != "cap_hit_today":
+                    setattr(self.risk.s, k, type(getattr(self.risk.s, k))(v))
+            if not self.risk.s.kill_switch_enabled:
+                self.risk.s.kill_switch_engaged = False
+            self.save_risk()
+            self.note(None, "Risk settings changed: " + ", ".join(f"{k}={v}" for k, v in changes.items()))
+
+    # ---------------------------------------------------------------- snapshot for UI
+    def snapshot(self) -> dict:
+        with self.lock:
+            now = self.data.now()
+            trades = self.store.trades()
+            today = now.date().isoformat()
+            bots = []
+            for b in self.bots:
+                bt = [t for t in trades if t["bot_id"] == b.id]
+                wins = [t for t in bt if t["pnl"] > 0]
+                strat_bt = [t for t in bt if t["strategy"] == b.strategy_name]
+                day_r = sum(t["pnl"] for t in bt if t["closed_at"][:10] == today)
+                unreal = b.position.unrealized if b.position else 0.0
+                pos = None
+                if b.position:
+                    ps = b.position
+                    pos = {"description": ps.description, "qty": ps.qty, "kind": ps.kind, "direction": ps.direction,
+                           "entry": ps.entry_price, "mark": ps.mark, "unrealized": round(ps.unrealized, 2),
+                           "return_pct": round(ps.return_pct * 100, 1), "opened_at": ps.opened_at.isoformat(),
+                           "reason": ps.meta.get("entry_reason", "")}
+                bots.append({
+                    "id": b.id, "name": b.name, "symbol": b.symbol, "price": round(self.data.last_price(b.symbol), 2),
+                    "strategy": b.strategy_name, "strategy_label": STRATEGIES[b.strategy_name].label,
+                    "dte": b.params()["dte"], "allocation": b.allocation, "paused": b.paused, "status": b.status,
+                    "last_action": b.last_action, "position": pos,
+                    "day_pnl": round(day_r + unreal, 2), "total_pnl": round(sum(t["pnl"] for t in bt) + unreal, 2),
+                    "trades": len(bt), "wins": len(wins),
+                    "win_rate": round(100 * len(wins) / len(bt), 1) if bt else None,
+                    "strategy_trades": len(strat_bt),
+                    "strategy_win_rate": round(100 * sum(1 for t in strat_bt if t["pnl"] > 0) / len(strat_bt), 1) if strat_bt else None,
+                    "trades_today": b.trades_today,
+                })
+            board = {}
+            for t in trades:
+                k = (t["strategy"], t["symbol"])
+                d = board.setdefault(k, {"strategy": STRATEGIES.get(t["strategy"]).label if t["strategy"] in STRATEGIES else t["strategy"],
+                                         "symbol": t["symbol"], "trades": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0})
+                d["trades"] += 1
+                d["pnl"] += t["pnl"]
+                if t["pnl"] > 0:
+                    d["wins"] += 1
+                    d["win_sum"] += t["pnl"]
+                else:
+                    d["loss_sum"] += t["pnl"]
+            leaderboard = []
+            for d in board.values():
+                losses = d["trades"] - d["wins"]
+                leaderboard.append({"strategy": d["strategy"], "symbol": d["symbol"], "trades": d["trades"],
+                                    "win_rate": round(100 * d["wins"] / d["trades"], 1), "pnl": round(d["pnl"], 2),
+                                    "avg_win": round(d["win_sum"] / d["wins"], 2) if d["wins"] else 0,
+                                    "avg_loss": round(d["loss_sum"] / losses, 2) if losses else 0})
+            leaderboard.sort(key=lambda d: d["pnl"], reverse=True)
+            day_pnl = sum(b["day_pnl"] for b in bots)
+            all_wins = sum(b["wins"] for b in bots)
+            return {
+                "now": now.isoformat(), "market_open": self.data.market_open(), "demo": self.data.is_demo,
+                "broker": self.broker.name, "starting_balance": self.starting_balance(),
+                "equity": round(self.equity(), 2), "day_pnl": round(day_pnl, 2),
+                "total_pnl": round(self.equity() - self.starting_balance(), 2),
+                "trades": len(trades), "win_rate": round(100 * all_wins / len(trades), 1) if trades else None,
+                "open_positions": sum(1 for b in self.bots if b.position),
+                "risk": dict(vars(self.risk.s)), "bots": bots, "leaderboard": leaderboard,
+                "strategies": [{"name": k, "label": v.label} for k, v in STRATEGIES.items()],
+                "events": list(self.events)[:60], "error": self.error,
+            }

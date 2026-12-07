@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Options Bots</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">◆</div>
+    <div><div class="title">Options Bots</div><div class="sub" id="clock">connecting…</div></div>
+  </div>
+  <div class="badges" id="badges"></div>
+  <div class="killwrap">
+    <button id="killBtn" class="kill" title="Close every trade and stop all bots">KILL SWITCH</button>
+  </div>
+</header>
+
+<section class="city" id="city"></section>
+<div class="citylegend">Each tower is a bot. Taller = more money made all-time · window color = today (green up, red down) · rooftop light: <i class="lg b"></i>scanning <i class="lg g"></i>in a trade <i class="lg a"></i>paused/stopped · spotlights = trade open · click a tower for details</div>
+<main>
+  <section class="kpis">
+    <div class="kpi hero"><div class="lbl">Account value</div><div class="val" id="equity">–</div><div class="hint" id="startBal"></div></div>
+    <div class="kpi"><div class="lbl">Today</div><div class="val" id="dayPnl">–</div></div>
+    <div class="kpi"><div class="lbl">All-time P&amp;L</div><div class="val" id="totPnl">–</div></div>
+    <div class="kpi"><div class="lbl">Win rate</div><div class="val" id="winRate">–</div><div class="hint" id="tradeCount"></div></div>
+    <div class="kpi"><div class="lbl">Open trades</div><div class="val" id="openPos">–</div><div class="hint">of 5 bots</div></div>
+  </section>
+
+  <div id="errorBar" class="errorbar" hidden></div>
+
+  <section class="bots" id="bots"></section>
+
+  <section class="row2">
+    <div class="panel">
+      <div class="phead"><h2>Account value</h2><span class="muted" id="eqRange"></span></div>
+      <div id="chart" class="chart"></div>
+    </div>
+    <div class="panel">
+      <div class="phead"><h2>Strategy scoreboard</h2><span class="muted">use this to decide which strategy each QQQ bot runs</span></div>
+      <table class="tbl" id="board"><thead><tr><th>Strategy</th><th>Ticker</th><th>Trades</th><th>Win rate</th><th>Avg win</th><th>Avg loss</th><th>P&amp;L</th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
+  <section class="row2">
+    <div class="panel">
+      <div class="phead"><h2>Recent trades</h2></div>
+      <div class="scroll"><table class="tbl" id="trades"><thead><tr><th>Closed</th><th>Bot</th><th>Trade</th><th>Qty</th><th>In</th><th>Out</th><th>P&amp;L</th><th>Why it closed</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="panel">
+      <div class="phead"><h2>Activity</h2></div>
+      <ul class="feed" id="feed"></ul>
+    </div>
+  </section>
+
+  <section class="panel safety">
+    <div class="phead"><h2>Safety settings</h2><span class="muted">both are built and tested, and switched off for now</span></div>
+    <div class="safegrid">
+      <label class="sw"><input type="checkbox" id="ksEnabled"><span></span> Kill switch enabled</label>
+      <label class="sw"><input type="checkbox" id="capEnabled"><span></span> Daily loss cap enabled</label>
+      <label>Max loss per day (account) $<input type="number" id="capMax" min="0" step="50"></label>
+      <label>Max loss per day (each bot) $<input type="number" id="capBot" min="0" step="50"></label>
+      <button class="btn" id="saveRisk">Save</button>
+    </div>
+  </section>
+  <section class="panel safety">
+    <div class="phead"><h2>App settings</h2><span class="muted" id="verInfo"></span></div>
+    <div class="safegrid">
+      <label>Market data <select id="setMode" style="width:auto;margin-left:6px"><option value="demo">Demo (fake prices)</option><option value="live">Live (real prices, paper money)</option></select></label>
+      <label>Alpaca key <input type="password" id="setKey" placeholder="paste key" autocomplete="off"></label>
+      <label>Alpaca secret <input type="password" id="setSecret" placeholder="paste secret" autocomplete="off"></label>
+      <label>Update token <input type="password" id="setGh" placeholder="GitHub token" autocomplete="off"></label>
+      <label class="sw"><input type="checkbox" id="setAuto"><span></span> Auto-update</label>
+      <button class="btn" id="saveSettings">Save &amp; restart</button>
+      <button class="btn" id="checkUpdate">Check for updates</button>
+    </div>
+    <div class="muted" id="updStatus" style="margin-top:8px"></div>
+  </section>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/city.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

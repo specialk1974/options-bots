@@ -1,0 +1,221 @@
+const $ = (id) => document.getElementById(id);
+const money = (n, sign = false) => {
+  if (n === null || n === undefined) return "–";
+  const s = Math.abs(n).toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: Math.abs(n) >= 10000 ? 0 : 2 });
+  return (n < 0 ? "-" : sign && n > 0 ? "+" : "") + s;
+};
+const cls = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const tm = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "America/New_York" });
+const dt = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/New_York" });
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail; } catch {} throw new Error(m); }
+  return r.json();
+}
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), 3000); }
+
+let state = null, strategies = [], riskDirty = false;
+
+function statusDot(b) {
+  const s = b.status || "";
+  if (b.position) return "trade";
+  if (s === "Scanning") return "scan";
+  if (s === "Error") return "err";
+  if (/Paused|cap|Kill|Done/.test(s)) return "stop";
+  return "";
+}
+
+function renderBots(bots) {
+  const root = $("bots");
+  if (root.children.length !== bots.length) {
+    root.innerHTML = bots.map((b) => `<div class="bot" id="bot-${b.id}"></div>`).join("");
+  }
+  for (const b of bots) {
+    const el = $("bot-" + b.id);
+    if (el.contains(document.activeElement) && document.activeElement.tagName === "SELECT") continue;
+    el.classList.toggle("intrade", !!b.position);
+    const wr = b.win_rate ?? 0;
+    const p = b.position;
+    el.innerHTML = `
+      <div class="head"><div><div class="name">${esc(b.name)}</div><div class="tick">${esc(b.symbol)} $${b.price.toFixed(2)} · ${b.dte}DTE</div></div>
+        <div class="status"><span class="dot ${statusDot(b)}"></span>${esc(b.status)}</div></div>
+      <select data-bot="${b.id}" aria-label="Strategy">${strategies.map((s) => `<option value="${s.name}" ${s.name === b.strategy ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
+      <div class="stats">
+        <div class="stat"><div class="l">Today</div><div class="v ${cls(b.day_pnl)}">${money(b.day_pnl, true)}</div></div>
+        <div class="stat"><div class="l">All-time</div><div class="v ${cls(b.total_pnl)}">${money(b.total_pnl, true)}</div></div>
+        <div class="stat"><div class="l">Win rate</div><div class="v">${b.win_rate === null ? "–" : wr + "%"}</div><div class="bar"><i style="width:${wr}%"></i></div></div>
+        <div class="stat"><div class="l">Trades</div><div class="v">${b.trades}</div><div class="l">${b.wins} won · ${b.trades_today} today</div></div>
+      </div>
+      ${p ? `<div class="posbox"><div class="d">${p.qty}× ${esc(p.description)}</div>
+              <div>${p.kind === "long_option" ? "Paid" : "Credit"} $${p.entry.toFixed(2)} · now $${p.mark.toFixed(2)} · <b class="${cls(p.unrealized)}">${money(p.unrealized, true)} (${p.return_pct > 0 ? "+" : ""}${p.return_pct}%)</b></div>
+              <div class="muted">${esc(p.reason)}</div></div>`
+          : `<div class="posbox empty">No open trade</div>`}
+      <div class="last">${esc(b.last_action)}</div>
+      <div class="actions">
+        <button class="btn small" data-pause="${b.id}" data-paused="${b.paused}">${b.paused ? "▶ Resume" : "⏸ Pause"}</button>
+        ${p ? `<button class="btn small" data-close="${b.id}">Close trade</button>` : ""}
+      </div>`;
+  }
+}
+
+function renderHeader(s) {
+  const r = s.risk;
+  $("clock").textContent = `${s.demo ? "Demo clock" : "New York"} ${dt(s.now)} · market ${s.market_open ? "open" : "closed"}`;
+  $("badges").innerHTML = [
+    s.demo ? `<span class="badge demo">DEMO DATA</span>` : `<span class="badge on">LIVE DATA</span>`,
+    `<span class="badge on">PAPER · ${s.broker === "sim" ? "simulated balance" : "Alpaca paper"}</span>`,
+    `<span class="badge ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "warn" : "on") : "off"}">Kill switch: ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "ENGAGED" : "armed") : "off"}</span>`,
+    `<span class="badge ${r.loss_cap_enabled ? (r.cap_hit_today ? "warn" : "on") : "off"}">Loss cap: ${r.loss_cap_enabled ? (r.cap_hit_today ? "HIT" : money(r.max_daily_loss)) : "off"}</span>`,
+  ].join("");
+  const k = $("killBtn");
+  k.disabled = !r.kill_switch_enabled;
+  k.classList.toggle("engaged", r.kill_switch_engaged);
+  k.textContent = r.kill_switch_engaged ? "RESET KILL SWITCH" : "KILL SWITCH";
+  k.title = r.kill_switch_enabled ? "Close every trade and stop all bots" : "Turn the kill switch on in Safety settings first";
+  if (!riskDirty) {
+    $("ksEnabled").checked = r.kill_switch_enabled; $("capEnabled").checked = r.loss_cap_enabled;
+    $("capMax").value = r.max_daily_loss; $("capBot").value = r.per_bot_max_daily_loss;
+  }
+  $("equity").textContent = money(s.equity);
+  $("startBal").textContent = `started with ${money(s.starting_balance)}`;
+  for (const [id, v] of [["dayPnl", s.day_pnl], ["totPnl", s.total_pnl]]) { $(id).textContent = money(v, true); $(id).className = "val " + cls(v); }
+  $("winRate").textContent = s.win_rate === null ? "–" : s.win_rate + "%";
+  $("tradeCount").textContent = `${s.trades} closed trades`;
+  $("openPos").textContent = s.open_positions;
+  if (s.update) {
+    $("verInfo").textContent = `version ${s.version}`;
+    $("updStatus").textContent = s.update.status;
+  }
+  $("errorBar").hidden = !s.error; $("errorBar").textContent = s.error ? "Problem talking to the market data: " + s.error : "";
+}
+
+function renderBoard(rows) {
+  $("board").tBodies[0].innerHTML = rows.length ? rows.map((r) => `<tr><td>${esc(r.strategy)}</td><td>${esc(r.symbol)}</td><td>${r.trades}</td>
+    <td>${r.win_rate}%</td><td class="pos">${money(r.avg_win)}</td><td class="neg">${money(r.avg_loss)}</td><td class="${cls(r.pnl)}"><b>${money(r.pnl, true)}</b></td></tr>`).join("")
+    : `<tr><td colspan="7" class="muted">No closed trades yet</td></tr>`;
+}
+
+function renderFeed(ev) {
+  $("feed").innerHTML = ev.map((e) => `<li class="${e.level}"><span class="t">${tm(e.ts)}</span><b>${esc(e.bot)}</b>${esc(e.msg)}</li>`).join("");
+}
+
+async function renderTrades() {
+  const rows = await api("/api/trades?limit=100");
+  const names = Object.fromEntries((state?.bots || []).map((b) => [b.id, b.name]));
+  $("trades").tBodies[0].innerHTML = rows.length ? rows.map((t) => `<tr><td>${dt(t.closed_at)}</td><td>${esc(names[t.bot_id] || t.bot_id)}</td><td>${esc(t.description)}</td><td>${t.qty}</td>
+    <td>$${t.entry_price.toFixed(2)}</td><td>$${t.exit_price.toFixed(2)}</td><td class="${cls(t.pnl)}"><b>${money(t.pnl, true)}</b></td><td class="muted">${esc(t.exit_reason)}</td></tr>`).join("")
+    : `<tr><td colspan="8" class="muted">No closed trades yet</td></tr>`;
+}
+
+async function renderChart() {
+  const pts = await api("/api/equity");
+  const box = $("chart");
+  if (pts.length < 2) { box.innerHTML = `<div class="muted" style="padding:20px">The chart fills in once the market is open.</div>`; return; }
+  const W = box.clientWidth, H = box.clientHeight, pl = 64, pr = 12, pt = 10, pb = 24;
+  const ys = pts.map((p) => p.equity), lo = Math.min(...ys), hi = Math.max(...ys), pad = Math.max((hi - lo) * 0.1, 10);
+  const y0 = lo - pad, y1 = hi + pad;
+  const X = (i) => pl + (i / (pts.length - 1)) * (W - pl - pr), Y = (v) => pt + (1 - (v - y0) / (y1 - y0)) * (H - pt - pb);
+  const start = state?.starting_balance ?? ys[0];
+  const ticks = [0, 1, 2, 3].map((k) => y0 + ((y1 - y0) * k) / 3);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(p.equity).toFixed(1)}`).join("");
+  const up = ys[ys.length - 1] >= start;
+  const color = up ? "#22c55e" : "#ef4444";
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Account value over time">
+    ${ticks.map((t) => `<line x1="${pl}" x2="${W - pr}" y1="${Y(t)}" y2="${Y(t)}" stroke="#1f2633"/><text x="${pl - 8}" y="${Y(t) + 4}" fill="#8a95a8" font-size="11" text-anchor="end">${money(t)}</text>`).join("")}
+    ${start > y0 && start < y1 ? `<line x1="${pl}" x2="${W - pr}" y1="${Y(start)}" y2="${Y(start)}" stroke="#8a95a8" stroke-dasharray="4 4" opacity=".6"/>` : ""}
+    <path d="${line}L${X(pts.length - 1)},${H - pb}L${pl},${H - pb}Z" fill="${color}" opacity=".08"/>
+    <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+    <text x="${pl}" y="${H - 6}" fill="#8a95a8" font-size="11">${dt(pts[0].ts)}</text>
+    <text x="${W - pr}" y="${H - 6}" fill="#8a95a8" font-size="11" text-anchor="end">${dt(pts[pts.length - 1].ts)}</text>
+    <line id="xh" y1="${pt}" y2="${H - pb}" stroke="#8a95a8" opacity="0"/><circle id="xd" r="4" fill="${color}" stroke="#141922" stroke-width="2" opacity="0"/>
+    <rect x="${pl}" y="0" width="${W - pl - pr}" height="${H}" fill="transparent" id="hit"/></svg><div class="tip" id="tip" hidden></div>`;
+  $("eqRange").textContent = `since ${dt(pts[0].ts)}`;
+  const hit = $("hit"), tip = $("tip");
+  hit.addEventListener("mousemove", (e) => {
+    const rect = box.getBoundingClientRect();
+    const i = Math.round(((e.clientX - rect.left - pl) / (W - pl - pr)) * (pts.length - 1));
+    const p = pts[Math.max(0, Math.min(pts.length - 1, i))], x = X(pts.indexOf(p)), y = Y(p.equity);
+    $("xh").setAttribute("x1", x); $("xh").setAttribute("x2", x); $("xh").setAttribute("opacity", ".5");
+    $("xd").setAttribute("cx", x); $("xd").setAttribute("cy", y); $("xd").setAttribute("opacity", "1");
+    tip.hidden = false; tip.innerHTML = `${dt(p.ts)}<br><b>${money(p.equity)}</b> <span class="${cls(p.equity - start)}">${money(p.equity - start, true)}</span>`;
+    tip.style.left = Math.min(x + 10, W - 170) + "px"; tip.style.top = Math.max(y - 40, 0) + "px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.hidden = true; $("xh").setAttribute("opacity", "0"); $("xd").setAttribute("opacity", "0"); });
+}
+
+async function refresh() {
+  try {
+    state = await api("/api/state");
+    strategies = state.strategies;
+    renderHeader(state); renderBots(state.bots); if (window.renderCity) renderCity(state); renderBoard(state.leaderboard); renderFeed(state.events);
+  } catch (e) { $("clock").textContent = "Can't reach the bots. Is run.py still running?"; }
+}
+let slow = 0;
+async function loop() {
+  await refresh();
+  if (slow++ % 3 === 0) { renderTrades().catch(() => {}); if (!$("chart").matches(":hover")) renderChart().catch(() => {}); }
+}
+
+document.addEventListener("change", async (e) => {
+  const id = e.target.dataset.bot;
+  if (id) {
+    try { await api(`/api/bots/${id}/strategy`, { strategy: e.target.value }); toast("Strategy switched"); } catch (err) { toast(err.message); }
+    e.target.blur(); refresh();
+  }
+  if (["ksEnabled", "capEnabled", "capMax", "capBot"].includes(e.target.id)) riskDirty = true;
+});
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  try {
+    if (t.dataset.pause) { await api(`/api/bots/${t.dataset.pause}/pause`, { paused: t.dataset.paused !== "true" }); refresh(); }
+    if (t.dataset.close && confirmClose(t)) { await api(`/api/bots/${t.dataset.close}/close`, {}); toast("Trade closed"); refresh(); }
+  } catch (err) { toast(err.message); }
+});
+function confirmClose(btn) {
+  // two-click confirm instead of a browser popup
+  if (btn.dataset.armed) return true;
+  btn.dataset.armed = "1"; btn.textContent = "Click again to close";
+  setTimeout(() => { delete btn.dataset.armed; }, 3000);
+  return false;
+}
+$("killBtn").addEventListener("click", async (e) => {
+  try {
+    if (state.risk.kill_switch_engaged) { await api("/api/kill/reset", {}); toast("Kill switch reset"); }
+    else if (confirmClose(e.target)) { await api("/api/kill", {}); toast("Kill switch engaged: everything closed"); }
+  } catch (err) { toast(err.message); }
+  refresh();
+});
+$("saveRisk").addEventListener("click", async () => {
+  try {
+    await api("/api/risk", { kill_switch_enabled: $("ksEnabled").checked, loss_cap_enabled: $("capEnabled").checked,
+      max_daily_loss: +$("capMax").value, per_bot_max_daily_loss: +$("capBot").value });
+    riskDirty = false; toast("Safety settings saved");
+  } catch (err) { toast(err.message); }
+  refresh();
+});
+async function loadSettings() {
+  const st = await api("/api/settings");
+  $("setMode").value = st.mode || (state && state.mode) || "demo";
+  $("setKey").placeholder = st.alpaca_api_key || "paste key";
+  $("setSecret").placeholder = st.alpaca_secret_key || "paste secret";
+  $("setGh").placeholder = st.github_token || "GitHub token";
+  $("setAuto").checked = st.auto_update !== false;
+}
+$("saveSettings").addEventListener("click", async () => {
+  try {
+    await api("/api/settings", { mode: $("setMode").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value,
+      github_token: $("setGh").value, auto_update: $("setAuto").checked });
+    await api("/api/restart", {});
+    toast("Saved. Restarting…");
+    setTimeout(() => location.reload(), 6000);
+  } catch (err) { toast(err.message); }
+});
+$("checkUpdate").addEventListener("click", async () => {
+  $("updStatus").textContent = "Checking…";
+  try { const u = await api("/api/update/check", {}); $("updStatus").textContent = u.status || "Updates not set up"; } catch (err) { toast(err.message); }
+});
+loadSettings().catch(() => {});
+window.addEventListener("resize", () => renderChart().catch(() => {}));
+loop(); setInterval(loop, 2000);

@@ -1,0 +1,111 @@
+# ================================================================
+#  1DTE Options Bots - settings
+#  Edit this file, then restart (python run.py).
+# ================================================================
+
+# demo = fake market data on a fast clock (1 market minute per second). Good for
+#        trying things out any time of day, no API keys needed.
+# live = real SPY / QQQ / IWM prices and option quotes from Alpaca (needs paper keys).
+mode: demo
+
+# sim          = paper trade against your made-up balance below (fills at real bid/ask)
+# alpaca_paper = same, and also send every order to your Alpaca PAPER account
+broker: sim
+
+starting_balance: 25000      # your made-up account size
+fee_per_contract: 0.0        # Alpaca charges no commission; add regulatory fees here if you like
+flatten_time: "15:55"        # every bot closes everything by this time (ET). Day trading only.
+
+live:
+  loop_seconds: 15           # how often bots check the market
+  stock_feed: iex            # iex is free. sip needs a paid Alpaca data plan
+  options_feed: indicative   # indicative is free. opra needs a paid Alpaca data plan
+
+demo:
+  seconds_per_minute: 1.0    # 1 = one market minute per real second
+
+dashboard:
+  host: 127.0.0.1
+  port: 8000
+
+# ---------------------------------------------------------------
+#  Safety. Fully coded, but OFF for now as requested.
+#  Flip enabled: true here (or use the toggles on the dashboard).
+# ---------------------------------------------------------------
+risk:
+  kill_switch:
+    enabled: false
+  daily_loss_cap:
+    enabled: false
+    max_loss: 1000                 # whole account, dollars per day
+    per_bot_max_loss: 400          # any single bot, dollars per day
+    close_positions_when_hit: true
+
+# ---------------------------------------------------------------
+#  The five bots. strategy can be: scalp_0dte, credit_spread, momentum
+#  (you can also switch strategies from the dashboard dropdowns)
+# ---------------------------------------------------------------
+bots:
+  - id: spy
+    name: SPY Bot
+    symbol: SPY
+    strategy: momentum
+    allocation: 5000
+    enabled: true
+
+  - id: iwm
+    name: IWM Bot
+    symbol: IWM
+    strategy: credit_spread
+    allocation: 5000
+    enabled: true
+    overrides:
+      credit_spread: {width: 1.0, min_credit: 0.08}
+
+  - id: qqq-scalp
+    name: QQQ Scalper
+    symbol: QQQ
+    strategy: scalp_0dte
+    allocation: 5000
+    enabled: true
+
+  - id: qqq-spreads
+    name: QQQ Spreads
+    symbol: QQQ
+    strategy: credit_spread
+    allocation: 5000
+    enabled: true
+
+  - id: qqq-momo
+    name: QQQ Momentum
+    symbol: QQQ
+    strategy: momentum
+    allocation: 5000
+    enabled: true
+
+# ---------------------------------------------------------------
+#  Strategy settings shared by every bot using that strategy.
+#  Leave a value out to use the built-in default (see bots/strategies/*.py).
+# ---------------------------------------------------------------
+strategy_defaults:
+  momentum:
+    dte: 1                  # 1DTE contracts
+    take_profit_pct: 0.35   # close at +35%
+    stop_loss_pct: 0.20     # close at -20%
+    size_pct: 0.15          # spend up to 15% of the bot's money per trade
+    max_trades_per_day: 4
+  scalp_0dte:
+    dte: 0
+    take_profit_pct: 0.20
+    stop_loss_pct: 0.12
+    max_hold_minutes: 20
+    size_pct: 0.10
+    max_trades_per_day: 6
+  credit_spread:
+    dte: 1
+    short_otm_pct: 0.005    # short strike ~0.5% away from the price
+    width: 2.0              # $2 wide spreads
+    take_profit_pct: 0.50   # buy back when 50% of the credit is kept
+    stop_loss_pct: 1.00     # buy back when the loss equals the credit received
+    risk_pct: 0.10          # max loss per trade = 10% of the bot's money
+    max_trades_per_day: 3

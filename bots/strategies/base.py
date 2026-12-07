@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Optional
+
+from ..models import Leg, OptionQuote, Position
+from ..util import ema, parse_hhmm, rsi, vwap
+
+
+@dataclass
+class Signal:
+    direction: str  # "bull" or "bear"
+    reason: str
+
+
+@dataclass
+class OrderPlan:
+    kind: str                 # "long_option" or "credit_spread"
+    direction: str
+    legs: list[tuple[OptionQuote, str]]   # (quote, "long"/"short")
+    description: str
+
+
+class Context:
+    """Everything a strategy looks at on one tick."""
+
+    def __init__(self, now: datetime, symbol: str, bars: list[dict], price: float, data, params: dict):
+        self.now = now
+        self.symbol = symbol
+        self.bars = bars
+        self.price = price
+        self.data = data
+        self.p = params
+        self.closes = [b["c"] for b in bars]
+        self._cache: dict = {}
+
+    def ema(self, n: int) -> list[float]:
+        return self._cache.setdefault(("ema", n), ema(self.closes, n))
+
+    def rsi(self, n: int = 14) -> list[float]:
+        return self._cache.setdefault(("rsi", n), rsi(self.closes, n))
+
+    def vwap(self) -> list[float]:
+        return self._cache.setdefault("vwap", vwap(self.bars))
+
+
+class Strategy:
+    name = "base"
+    label = "Base"
+    defaults: dict = {}
+
+    # --- to implement ---
+    def entry(self, ctx: Context) -> Optional[Signal]:
+        raise NotImplementedError
+
+    def plan(self, ctx: Context, sig: Signal) -> Optional[OrderPlan]:
+        raise NotImplementedError
+
+    # --- shared exits: profit target, stop loss, max hold time ---
+    def exit(self, ctx: Context, pos: Position) -> Optional[str]:
+        p = ctx.p
+        r = pos.return_pct
+        if pos.kind == "long_option":
+            if r >= p["take_profit_pct"]:
+                return f"profit target +{r:.0%}"
+            if r <= -p["stop_loss_pct"]:
+                return f"stop loss {r:.0%}"
+        else:
+            if r >= p["take_profit_pct"]:
+                return f"kept {r:.0%} of credit"
+            if r <= -p["stop_loss_pct"]:
+                return f"spread stop ({r:.0%} of credit)"
+        mh = p.get("max_hold_minutes")
+        if mh and ctx.now - pos.opened_at >= timedelta(minutes=mh):
+            return f"time stop ({mh} min)"
+        return None
+
+    # --- helpers for picking contracts ---
+    @staticmethod
+    def pick_long(ctx: Context, right: str, otm_steps: int) -> Optional[OptionQuote]:
+        exp = ctx.data.expiry_for(ctx.symbol, ctx.p["dte"])
+        px = ctx.price
+        chain = ctx.data.option_chain(ctx.symbol, exp, right, px * 0.97, px * 1.03)
+        chain = [q for q in chain if q.ask > 0 and q.bid > 0]
+        if not chain:
+            return None
+        chain.sort(key=lambda q: q.strike)
+        atm = min(range(len(chain)), key=lambda i: abs(chain[i].strike - px))
+        i = atm + otm_steps if right == "C" else atm - otm_steps
+        i = max(0, min(len(chain) - 1, i))
+        q = chain[i]
+        if (q.ask - q.bid) / max(q.mid, 0.01) > ctx.p.get("max_spread_pct", 0.15):
+            return None  # bid/ask too wide, skip
+        return q
+
+    @staticmethod
+    def pick_credit_spread(ctx: Context, direction: str) -> Optional[tuple[OptionQuote, OptionQuote]]:
+        p = ctx.p
+        right = "P" if direction == "bull" else "C"
+        exp = ctx.data.expiry_for(ctx.symbol, p["dte"])
+        px = ctx.price
+        chain = ctx.data.option_chain(ctx.symbol, exp, right, px * 0.95, px * 1.05)
+        by_strike = {round(q.strike, 2): q for q in chain if q.ask > 0}
+        if not by_strike:
+            return None
+        if right == "P":
+            target = px * (1 - p["short_otm_pct"])
+            shorts = [k for k in by_strike if k <= target]
+            if not shorts:
+                return None
+            ks = max(shorts)
+            kl = round(ks - p["width"], 2)
+        else:
+            target = px * (1 + p["short_otm_pct"])
+            shorts = [k for k in by_strike if k >= target]
+            if not shorts:
+                return None
+            ks = min(shorts)
+            kl = round(ks + p["width"], 2)
+        if kl not in by_strike:
+            return None
+        return by_strike[ks], by_strike[kl]
+
+
+def in_window(now: datetime, start: str, end: str) -> bool:
+    return parse_hhmm(start) <= now.time() < parse_hhmm(end)
