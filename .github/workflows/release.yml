@@ -1,10 +1,10 @@
-# Every time a version tag (v1.2.3) is pushed, GitHub builds OptionsBots.exe on Windows
-# and publishes it as a release. Installed copies of the app pick it up automatically.
+# Whenever bots/version.py gets a new VERSION on main, GitHub builds OptionsBots.exe on
+# Windows and publishes it as release v<VERSION>. Installed copies pick it up automatically.
 name: Build Windows app
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -18,23 +18,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          v=$(python -c "import re;print(re.search(r'VERSION = \"(.+?)\"', open('bots/version.py').read()).group(1))")
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Install
+        if: steps.ver.outputs.exists == 'false'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
-      - name: Check version matches tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          v=$(python -c "from bots.version import VERSION; print(VERSION)")
-          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "bots/version.py says $v but tag is ${GITHUB_REF_NAME}"; exit 1; }
       - name: Smoke test
-        run: python -c "import run, dashboard.app, bots.engine"
+        if: steps.ver.outputs.exists == 'false'
+        run: python -c "import run, dashboard.app, bots.engine, webview"
       - name: Build exe
+        if: steps.ver.outputs.exists == 'false'
         run: pyinstaller OptionsBots.spec --noconfirm
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Options Bots ${{ steps.ver.outputs.tag }}
           files: dist/OptionsBots.exe
           generate_release_notes: true
