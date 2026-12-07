@@ -109,7 +109,8 @@ class Engine:
 
     # ---------------------------------------------------------------- main loop
     def run(self, stop: threading.Event):
-        self.note(None, f"Engine started: {'DEMO market data' if self.data.is_demo else 'LIVE market data'}, "
+        kind = "REPLAY of real prices" if getattr(self.data, "is_replay", False) else ("PRACTICE prices" if self.data.is_demo else "LIVE prices")
+        self.note(None, f"Engine started: {kind}, "
                         f"broker={self.broker.name}, balance ${self.starting_balance():,.0f}")
         while not stop.is_set():
             try:
@@ -377,6 +378,9 @@ class Engine:
             all_wins = sum(b["wins"] for b in bots)
             return {
                 "now": now.isoformat(), "market_open": self.data.market_open(), "demo": self.data.is_demo,
+                "replay": self.data.progress() if getattr(self.data, "is_replay", False) else None,
+                "us_market": self.market_clock.status() if getattr(self, "market_clock", None) else None,
+                "notice": getattr(self, "notice", ""),
                 "next_open": (lambda x: x.isoformat() if x else None)(self.data.next_open_close()[0]),
                 "next_close": (lambda x: x.isoformat() if x else None)(self.data.next_open_close()[1]),
                 "broker": self.broker.name, "starting_balance": self.starting_balance(),

@@ -16,7 +16,9 @@
   <div class="clocks">
     <div class="clk"><div class="cl">Sydney</div><div class="ct" id="clkSyd">--:--</div><div class="cd" id="dateSyd"></div></div>
     <div class="clk"><div class="cl">New York</div><div class="ct" id="clkNy">--:--</div><div class="cd" id="dateNy"></div></div>
-    <div class="mkt" id="mkt"><span class="mdot"></span><div><div class="ms" id="mktState">Market</div><div class="mc" id="mktCount"></div></div></div>
+    <div class="mkt" id="mkt" title="Real US stock market (New York Stock Exchange)"><span class="mdot"></span><div><div class="ms" id="mktState">US market</div><div class="mc" id="mktCount"></div><div class="mbar"><i id="mktBar"></i></div></div></div>
+    <div class="mkt replay" id="rp" hidden><span class="mdot"></span><div><div class="ms" id="rpState">Replay</div><div class="mc" id="rpCount"></div></div></div>
+    <button class="bell" id="bell" title="Sound alerts for market open and close">🔔</button>
   </div>
   <div class="badges" id="badges"></div>
   <div class="killwrap">
@@ -36,6 +38,7 @@
   </section>
 
   <div id="errorBar" class="errorbar" hidden></div>
+  <div id="noticeBar" class="noticebar" hidden></div>
 
   <section class="bots" id="bots"></section>
 
@@ -74,7 +77,15 @@
   <section class="panel safety">
     <div class="phead"><h2>App settings</h2><span class="muted" id="verInfo"></span></div>
     <div class="safegrid">
-      <label>Market data <select id="setMode" style="width:auto;margin-left:6px"><option value="demo">Demo (fake prices)</option><option value="live">Live (real prices, paper money)</option></select></label>
+      <label>Market data <select id="setMode" style="width:auto;margin-left:6px">
+        <option value="live">Live: real prices, real clock (trades while the US market is open)</option>
+        <option value="replay">Replay: real prices from recent days, sped-up clock (test any time)</option>
+        <option value="demo">Practice: made-up prices, real clock</option></select></label>
+      <label class="rponly">Replay speed <select id="setSpeed" style="width:auto;margin-left:6px">
+        <option value="0.5">Very fast (1 market minute = 0.5 s)</option><option value="1">Fast (1 min = 1 s)</option>
+        <option value="2">Normal (1 min = 2 s)</option><option value="5">Slow (1 min = 5 s)</option></select></label>
+      <label class="rponly">Days to replay <select id="setDays" style="width:auto;margin-left:6px">
+        <option value="1">1</option><option value="3">3</option><option value="5">5</option><option value="10">10</option></select></label>
       <label>Alpaca key <input type="password" id="setKey" placeholder="paste key" autocomplete="off"></label>
       <label>Alpaca secret <input type="password" id="setSecret" placeholder="paste secret" autocomplete="off"></label>
       <label>Update token <input type="password" id="setGh" placeholder="GitHub token" autocomplete="off"></label>
@@ -86,6 +97,7 @@
   </section>
 </main>
 <div id="toast" class="toast" hidden></div>
+<div id="alertBanner" class="alertbanner" hidden></div>
 <script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js"}}</script>
 <script type="module" src="/static/city3d.js"></script>
 <script src="/static/app.js"></script>

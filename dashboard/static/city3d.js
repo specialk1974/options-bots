@@ -204,7 +204,7 @@ function start() {
   function updateBoards(state) {
     const r = state.risk || {};
     const texts = [
-      state.demo ? "DEMO MARKET" : "LIVE MARKET",
+      state.replay ? "REPLAY" : state.demo ? "PRACTICE" : "LIVE MARKET",
       `PAPER $${Math.round(state.equity).toLocaleString()}`,
       r.kill_switch_enabled ? (r.kill_switch_engaged ? "KILL SWITCH ON" : "KILL SWITCH ARMED") : "SAFETY OFF",
       `${state.open_positions} OPEN · ${state.win_rate ?? "–"}% WIN`,

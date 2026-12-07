@@ -62,9 +62,10 @@ function renderBots(bots) {
 
 function renderHeader(s) {
   const r = s.risk;
-  $("clock").textContent = `v${s.version || ""} · ${s.demo ? "practice prices" : "real prices"} · paper money`;
+  $("clock").textContent = `v${s.version || ""} · ${s.replay ? "replay of real prices" : s.demo ? "practice prices" : "live prices"} · paper money`;
+  $("noticeBar").hidden = !s.notice; $("noticeBar").textContent = s.notice || "";
   $("badges").innerHTML = [
-    s.demo ? `<span class="badge demo">DEMO DATA</span>` : `<span class="badge on">LIVE DATA</span>`,
+    s.replay ? `<span class="badge demo">REPLAY · real prices</span>` : s.demo ? `<span class="badge demo">PRACTICE PRICES</span>` : `<span class="badge on">LIVE PRICES</span>`,
     `<span class="badge on">PAPER · ${s.broker === "sim" ? "simulated balance" : "Alpaca paper"}</span>`,
     `<span class="badge ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "warn" : "on") : "off"}">Kill switch: ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "ENGAGED" : "armed") : "off"}</span>`,
     `<span class="badge ${r.loss_cap_enabled ? (r.cap_hit_today ? "warn" : "on") : "off"}">Loss cap: ${r.loss_cap_enabled ? (r.cap_hit_today ? "HIT" : money(r.max_daily_loss)) : "off"}</span>`,
@@ -198,6 +199,8 @@ $("saveRisk").addEventListener("click", async () => {
 async function loadSettings() {
   const st = await api("/api/settings");
   $("setMode").value = st.mode || (state && state.mode) || "demo";
+  $("setSpeed").value = String(st.replay_speed ?? 2); $("setDays").value = String(st.replay_days ?? 5);
+  showReplayOpts();
   $("setKey").placeholder = st.alpaca_api_key || "paste key";
   $("setSecret").placeholder = st.alpaca_secret_key || "paste secret";
   $("setGh").placeholder = st.github_token || "GitHub token";
@@ -205,7 +208,7 @@ async function loadSettings() {
 }
 $("saveSettings").addEventListener("click", async () => {
   try {
-    await api("/api/settings", { mode: $("setMode").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value,
+    await api("/api/settings", { mode: $("setMode").value, replay_speed: +$("setSpeed").value, replay_days: +$("setDays").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value,
       github_token: $("setGh").value, auto_update: $("setAuto").checked });
     await api("/api/restart", {});
     toast("Saved. Restarting…");
@@ -228,18 +231,58 @@ function span(ms) {
   const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
   return (d ? d + "d " : "") + (d || h ? h + "h " : "") + mm + "m";
 }
+const STATE_TEXT = { open: "US market OPEN", premarket: "Pre-market", afterhours: "After hours", closed: "US market closed" };
+let lastMkt = null, warned = null, muted = localStorage.getItem("muted") === "1";
+function chime(kind) {
+  if (muted) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const notes = kind === "open" ? [660, 880, 1320] : kind === "close" ? [880, 660, 440] : [880, 880];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = "sine"; o.frequency.value = f;
+      o.connect(g); g.connect(ctx.destination);
+      const t = ctx.currentTime + i * 0.22; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      o.start(t); o.stop(t + 0.55);
+    });
+  } catch {}
+}
+function banner(text, kind) {
+  const b = $("alertBanner"); b.textContent = text; b.className = "alertbanner " + kind; b.hidden = false;
+  clearTimeout(b._h); b._h = setTimeout(() => (b.hidden = true), 12000);
+  chime(kind);
+}
+$("alertBanner").addEventListener("click", () => ($("alertBanner").hidden = true));
+$("bell").textContent = muted ? "🔕" : "🔔";
+$("bell").addEventListener("click", () => { muted = !muted; localStorage.setItem("muted", muted ? "1" : "0"); $("bell").textContent = muted ? "🔕" : "🔔"; if (!muted) chime("warn"); });
+function showReplayOpts() { document.querySelectorAll(".rponly").forEach((el) => (el.style.display = $("setMode").value === "replay" ? "" : "none")); }
+$("setMode").addEventListener("change", showReplayOpts);
+
 function tickClocks() {
   $("clkSyd").textContent = fmtTime("Australia/Sydney"); $("dateSyd").textContent = fmtDate("Australia/Sydney");
   $("clkNy").textContent = fmtTime("America/New_York"); $("dateNy").textContent = fmtDate("America/New_York");
-  if (!state) return;
-  const open = state.market_open, m = $("mkt");
-  m.className = "mkt " + (open ? "open" : "closed");
-  $("mktState").textContent = open ? "Market open" : "Market closed";
-  const target = open ? state.next_close : state.next_open;
-  if (target) {
-    const t = new Date(target);
-    const syd = t.toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric", minute: "2-digit", hour12: true });
-    $("mktCount").textContent = open ? `closes in ${span(t - Date.now())} (${syd} Sydney)` : `opens in ${span(t - Date.now())} (${syd} Sydney)`;
-  } else $("mktCount").textContent = "";
+  if (!state || !state.us_market) return;
+  const um = state.us_market, m = $("mkt");
+  m.className = "mkt " + um.state;
+  $("mktState").textContent = STATE_TEXT[um.state] || "US market";
+  const open = um.state === "open", t = new Date(open ? um.next_close : um.next_open), left = t - Date.now();
+  const syd = t.toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric", minute: "2-digit", hour12: true });
+  $("mktCount").textContent = open ? `closes in ${span(left)} (${syd} Sydney)` : `opens in ${span(left)} (${syd} Sydney)`;
+  if (open) { const total = 6.5 * 3600e3; $("mktBar").style.width = Math.max(0, Math.min(100, 100 * (1 - left / total))) + "%"; } else $("mktBar").style.width = "0%";
+  // alerts
+  if (lastMkt && lastMkt !== um.state) {
+    if (um.state === "open") banner("🔔 The US stock market is now OPEN. Live bots are trading.", "open");
+    else if (lastMkt === "open" && (um.state === "afterhours" || um.state === "closed")) banner("🔔 The US stock market has CLOSED for the day.", "close");
+  }
+  lastMkt = um.state;
+  if (!open && left > 0 && left <= 10 * 60e3 && warned !== um.next_open) { warned = um.next_open; banner(`⏰ The US stock market opens in ${Math.ceil(left / 60e3)} minutes.`, "warn"); }
+  // replay clock
+  const rp = state.replay;
+  $("rp").hidden = !rp;
+  if (rp) {
+    const now = new Date(state.now);
+    $("rp").className = "mkt replay " + (rp.finished ? "closed" : state.market_open ? "open" : "closed");
+    $("rpState").textContent = rp.finished ? "Replay finished" : "Replay " + now.toLocaleString("en-AU", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) + " NY";
+    $("rpCount").textContent = rp.finished ? "Save & restart in Settings to replay again" : `day ${rp.day} of ${rp.days} · 1 market minute every ${rp.speed}s`;
+  }
 }
 tickClocks(); setInterval(tickClocks, 1000);

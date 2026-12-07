@@ -8,7 +8,7 @@ import os
 from .paths import HOME
 
 FILE = HOME / "settings.json"
-KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "github_token", "auto_update")
+KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "github_token", "auto_update", "replay_speed", "replay_days")
 
 
 def load() -> dict:
@@ -36,5 +36,6 @@ def public(s: dict) -> dict:
     def mask(v):
         return ("•" * 6 + v[-4:]) if v else ""
     return {"mode": s.get("mode"), "auto_update": s.get("auto_update", True),
+            "replay_speed": s.get("replay_speed", 2.0), "replay_days": s.get("replay_days", 5),
             "alpaca_api_key": mask(s.get("alpaca_api_key", "")), "alpaca_secret_key": mask(s.get("alpaca_secret_key", "")),
             "github_token": mask(s.get("github_token", ""))}

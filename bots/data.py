@@ -56,6 +56,9 @@ class DemoData:
         self.sigma_min = 0.20 / math.sqrt(252 * 390)
         self._first = True
 
+    def iv_for(self, symbol: str) -> float:
+        return self.iv
+
     # clock ------------------------------------------------------------
     def now(self) -> datetime:
         return self.clock
@@ -130,7 +133,7 @@ class DemoData:
         T = max((exp_dt - self.clock).total_seconds(), 60) / (365 * 24 * 3600)
         S = self.price[root]
         skew = 1 + 0.6 * max(0.0, (S - strike) / S) * 10 if right == "P" else 1.0
-        mid, delta = bs_price(S, strike, T, 0.04, self.iv * skew, right)
+        mid, delta = bs_price(S, strike, T, 0.04, self.iv_for(root) * skew, right)
         spread = max(0.01, round(mid * 0.03, 2))
         bid = max(0.0, round(mid - spread / 2, 2))
         ask = round(max(mid + spread / 2, bid + 0.01), 2)
@@ -213,6 +216,7 @@ class AlpacaData:
                 self._last[s] = float(t.price)
         except Exception as e:
             log.warning("price refresh failed: %s", e)
+            raise RuntimeError(f"Alpaca price download failed. Check your API keys in Settings. ({str(e)[:120]})")
 
     def bars(self, symbol: str) -> list[dict]:
         return self._bars.get(symbol, [])
@@ -270,3 +274,130 @@ class AlpacaData:
         res = self.opt.get_option_latest_quote(OptionLatestQuoteRequest(
             symbol_or_symbols=symbols, feed=self.options_feed))
         return {s: OptionQuote(s, float(q.bid_price or 0), float(q.ask_price or 0)) for s, q in res.items()}
+
+
+class ReplayData(DemoData):
+    """Real SPY/QQQ/IWM minute prices from recent trading days (from Alpaca), played back
+    on a sped-up clock so you can test any time. Option prices are worked out from the real
+    stock price with a standard pricing model, because Alpaca's free plan has no history of
+    option quotes for every contract."""
+    is_demo = False
+    is_replay = True
+
+    def __init__(self, symbols: list[str], api_key: str = "", secret_key: str = "", seconds_per_minute: float = 2.0,
+                 days: int = 5, stock_feed: str = "iex", loader=None):
+        self.symbols = sorted(set(symbols))
+        self.speed = seconds_per_minute
+        self.fast = True
+        self.rng = random.Random(1)
+        self._key, self._secret, self._feed = api_key, secret_key, stock_feed
+        loaded = (loader or self._alpaca_loader)(self.symbols, days)
+        if not loaded:
+            raise RuntimeError("Couldn't download recent market history from Alpaca for the replay.")
+        self.days = loaded                      # list of (date, {symbol: [bar, ...]})
+        self.ivs = self._estimate_iv()
+        self.iv = 0.18
+        self.day_i = 0
+        self.finished = False
+        self._start_day()
+
+    # ---- loading -------------------------------------------------------
+    def _alpaca_loader(self, symbols, days):
+        from alpaca.data.enums import DataFeed
+        from alpaca.data.historical import StockHistoricalDataClient
+        from alpaca.data.requests import StockBarsRequest
+        from alpaca.data.timeframe import TimeFrame
+
+        if not self._key or not self._secret:
+            raise SystemExit("Replay needs your Alpaca paper keys (Settings on the dashboard).")
+        client = StockHistoricalDataClient(self._key, self._secret)
+        today = datetime.now(ET).date()
+        start = datetime.combine(today - timedelta(days=days * 2 + 6), MARKET_OPEN, ET)
+        end = datetime.combine(today, time(0, 0), ET)       # whole days only, never today
+        bs = client.get_stock_bars(StockBarsRequest(symbol_or_symbols=symbols, timeframe=TimeFrame.Minute,
+                                                    start=start, end=end, feed=DataFeed(self._feed)))
+        rows = {s: [{"t": b.timestamp.astimezone(ET), "o": float(b.open), "h": float(b.high), "l": float(b.low),
+                     "c": float(b.close), "v": float(b.volume)} for b in bs.data.get(s, [])] for s in symbols}
+        return group_days(rows, symbols, days)
+
+    def _estimate_iv(self) -> dict:
+        """Implied volatility guess per ticker: the stock's own recent movement, plus a typical premium."""
+        out = {}
+        for s in self.symbols:
+            closes = [b["c"] for _, d in self.days for b in d[s]]
+            rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i - 1] > 0]
+            if len(rets) < 30:
+                out[s] = 0.20
+                continue
+            mean = sum(rets) / len(rets)
+            sd = math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1))
+            out[s] = min(0.45, max(0.10, sd * math.sqrt(252 * 390) * 1.15))
+        return out
+
+    def iv_for(self, symbol: str) -> float:
+        return self.ivs.get(symbol, 0.2)
+
+    # ---- clock -----------------------------------------------------------
+    def _start_day(self):
+        d, data = self.days[self.day_i]
+        self.day = d
+        self.src = data
+        self.ptr = {s: 0 for s in self.symbols}
+        self.clock = datetime.combine(d, MARKET_OPEN, ET)
+        self._bars = {s: [] for s in self.symbols}
+        first = {s: (data[s][0]["o"] if data[s] else 100.0) for s in self.symbols}
+        self.price = dict(first)
+
+    def progress(self) -> dict:
+        return {"day": self.day_i + 1, "days": len(self.days), "date": self.day.isoformat(),
+                "finished": self.finished, "speed": self.speed}
+
+    def market_open(self) -> bool:
+        return not self.finished and super().market_open()
+
+    def next_open_close(self):
+        if self.finished:
+            return None, None
+        if self.day_i + 1 < len(self.days):
+            nxt = datetime.combine(self.days[self.day_i + 1][0], MARKET_OPEN, ET)
+        else:
+            nxt = None
+        return nxt, datetime.combine(self.day, MARKET_CLOSE, ET)
+
+    def step(self, sleep: bool = True) -> None:
+        if sleep and self.speed > 0:
+            _time.sleep(self.speed)
+        if self.finished:
+            return
+        if self.clock.time() >= MARKET_CLOSE:
+            if self.day_i + 1 >= len(self.days):
+                self.finished = True
+                return
+            self.day_i += 1
+            self._start_day()
+            return
+        self.clock += timedelta(minutes=1)
+        for s in self.symbols:
+            src = self.src[s]
+            while self.ptr[s] < len(src) and src[self.ptr[s]]["t"] < self.clock:
+                b = src[self.ptr[s]]
+                self._bars[s].append(b)
+                self.price[s] = b["c"]
+                self.ptr[s] += 1
+
+    def expiry_for(self, symbol: str, dte: int) -> date:
+        return _add_weekdays(self.clock.date(), dte)
+
+
+def group_days(rows: dict, symbols: list[str], days: int):
+    """Split minute bars into regular-session trading days that have data for every ticker."""
+    by_day: dict = {}
+    for s in symbols:
+        for b in rows.get(s, []):
+            t = b["t"].astimezone(ET)
+            if not (MARKET_OPEN <= t.time() < MARKET_CLOSE):
+                continue
+            b = dict(b, t=t)
+            by_day.setdefault(t.date(), {x: [] for x in symbols})[s].append(b)
+    good = [(d, v) for d, v in sorted(by_day.items()) if all(len(v[s]) >= 200 for s in symbols)]
+    return good[-days:]

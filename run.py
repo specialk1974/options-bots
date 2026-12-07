@@ -24,7 +24,8 @@ import yaml
 
 from bots import settings as app_settings
 from bots.broker import AlpacaPaperBroker, SimBroker
-from bots.data import AlpacaData, DemoData
+from bots.data import AlpacaData, DemoData, ReplayData
+from bots.market_hours import MarketClock
 from bots.engine import Engine
 from bots.paths import FROZEN, HOME, RES
 from bots.risk import RiskManager
@@ -86,9 +87,15 @@ def build(cfg: dict, mode: str, reset: bool = False) -> Engine:
         except Exception:
             pass
     store = Store(str(db))
+    if mode == "replay":
+        reset = True  # every replay is a fresh test run
     if mode == "demo":
         fast = float(os.environ.get("OPTIONSBOTS_FAST_DEMO", "0") or 0)  # testing only
         data = DemoData(symbols, loop_seconds=5, fast=fast > 0, seconds_per_minute=fast)
+    elif mode == "replay":
+        st = app_settings.load()
+        data = ReplayData(symbols, key, secret, seconds_per_minute=float(st.get("replay_speed", 2.0)),
+                          days=int(st.get("replay_days", 5)), stock_feed=cfg.get("live", {}).get("stock_feed", "iex"))
     else:
         lv = cfg.get("live", {})
         data = AlpacaData(symbols, key, secret, loop_seconds=float(lv.get("loop_seconds", 15)),
@@ -166,11 +173,27 @@ def main():
 
     s = app_settings.load()
     mode = "demo" if args.demo else "live" if args.live else (s.get("mode") or cfg.get("mode", "demo"))
-    if mode == "live" and not all(keys()):
-        print("Live mode needs Alpaca paper keys. Starting in demo mode: add your keys in Settings on the dashboard.")
+    if args.reset and mode == "replay":
+        pass
+    notice = ""
+    if mode in ("live", "replay") and not all(keys()):
+        notice = f"{'Live' if mode == 'live' else 'Replay'} mode needs your Alpaca paper keys. Running practice prices until you add them in Settings."
         mode = "demo"
-    engine = build(cfg, mode, args.reset)
+    try:
+        engine = build(cfg, mode, args.reset)
+    except (RuntimeError, SystemExit, Exception) as e:
+        if mode == "demo":
+            raise
+        logging.getLogger("app").error("could not start %s mode: %s", mode, e)
+        why = str(e)
+        if "Max retries" in why or "Connection" in why:
+            why = "couldn't reach Alpaca. Check your internet connection"
+        notice = f"Couldn't start {mode} mode: {why[:160]}. Running practice prices instead."
+        mode = "demo"
+        engine = build(cfg, mode, args.reset)
     engine.mode = mode
+    engine.notice = notice
+    engine.market_clock = MarketClock(*keys())
 
     stop = threading.Event()
     threading.Thread(target=engine.run, args=(stop,), daemon=True, name="engine").start()

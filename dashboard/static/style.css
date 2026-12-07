@@ -137,3 +137,18 @@ h2{font-size:15px;margin:0}
 .clk .ct{white-space:nowrap;font-size:18px}.clk{min-width:136px}.mkt{min-width:220px}
 .kill{white-space:nowrap}.sub{white-space:nowrap}.badges{justify-content:flex-end}
 @media(max-width:1450px){.badges .badge:nth-child(n+3){display:none}}
+
+/* ---------- market status, replay clock, alerts ---------- */
+.mkt.open{border-color:#1f5134}.mkt.open .mdot{background:var(--good);box-shadow:0 0 10px var(--good);animation:pulse 1.6s infinite}
+.mkt.premarket .mdot,.mkt.afterhours .mdot{background:var(--warn)}
+.mkt.closed .mdot{background:var(--bad)}
+.mbar{height:3px;background:var(--line);border-radius:2px;margin-top:3px;overflow:hidden}.mbar i{display:block;height:100%;background:var(--good)}
+.mkt.replay{border-color:#4c3a86}.mkt.replay .ms{color:#c4b5fd}
+.bell{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:16px;cursor:pointer}
+.noticebar{background:#1d1a3a;border:1px solid #4c3a86;color:#d9d0ff;padding:10px 14px;border-radius:10px}
+.alertbanner{position:fixed;top:84px;left:50%;transform:translateX(-50%);z-index:50;padding:16px 26px;border-radius:14px;font-size:18px;font-weight:800;cursor:pointer;box-shadow:0 10px 40px rgba(0,0,0,.5);animation:drop .5s ease-out}
+.alertbanner.open{background:#0f3d24;border:2px solid #22c55e;color:#bbf7d0}
+.alertbanner.close{background:#3d0f18;border:2px solid #ef4444;color:#fecaca}
+.alertbanner.warn{background:#3d2e0f;border:2px solid #f59e0b;color:#fde68a}
+@keyframes drop{from{transform:translate(-50%,-30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
+.top{flex-wrap:wrap}

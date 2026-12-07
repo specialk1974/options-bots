@@ -40,8 +40,8 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
     def set_settings(body: dict = Body(...)):
         clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in body.items()
                  if not (isinstance(v, str) and (v == "" or v.startswith("\u2022")))}
-        if clean.get("mode") not in (None, "demo", "live"):
-            raise HTTPException(400, "mode must be demo or live")
+        if clean.get("mode") not in (None, "demo", "live", "replay"):
+            raise HTTPException(400, "mode must be live, replay or demo")
         app_settings.save(clean)
         return {"ok": True}
 
