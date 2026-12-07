@@ -183,3 +183,4 @@ a.btn{text-decoration:none;display:inline-block}
 .warnbar{background:#2b2110;border-color:#5b4214;color:#fde68a;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .updbanner{background:#132a1c;border-color:#1f5134;color:#bbf7d0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .updbanner.bad{background:#2a1416;border-color:#5a1f24;color:#fecaca}
+.stratnote{font-size:12px;color:var(--warn);margin:-2px 0 6px}.stratnote a{color:var(--accent)}

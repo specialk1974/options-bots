@@ -14,10 +14,10 @@ class Scalp0DTE(Strategy):
         "dte": 0, "opening_range_minutes": 15, "ema_fast": 9, "ema_slow": 21, "rsi_len": 7,
         "pullback_rsi_low": 35, "pullback_rsi_high": 65, "min_volume_surge": 1.3,
         "need_trend": True,
-        "otm_steps": 0, "take_profit_pct": 0.15, "stop_loss_pct": 0.15,
-        "lock_after_pct": 0.08, "lock_at_pct": 0.02,
-        "max_hold_minutes": 15, "size_pct": 0.10, "max_contracts": 10,
-        "max_trades_per_day": 4, "cooldown_minutes": 8, "max_spread_pct": 0.10,
+        "otm_steps": -1, "take_profit_pct": 0.10, "stop_loss_pct": 0.20,
+        "lock_after_pct": 0.06, "lock_at_pct": 0.015,
+        "max_hold_minutes": 25, "size_pct": 0.10, "max_contracts": 10,
+        "max_trades_per_day": 3, "max_losses_per_day": 2, "cooldown_minutes": 8, "max_spread_pct": 0.06,
         "entry_start": "09:45", "entry_end": "15:00", "skip_lunch": True,
     }
 

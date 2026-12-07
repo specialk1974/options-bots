@@ -25,6 +25,7 @@ class Bot:
         self.name = cfg.get("name", self.id)
         self.symbol = cfg["symbol"].upper()
         self.allocation = float(cfg["allocation"])
+        self.default_strategy = cfg["strategy"]
         self.strategy_name = saved.get("strategy", cfg["strategy"])
         self.paused = saved.get("paused", not cfg.get("enabled", True))
         self.overrides = cfg.get("overrides", {}) or {}
@@ -34,6 +35,7 @@ class Bot:
         self.last_action = ""
         self.trades_today = 0
         self.last_exit: datetime | None = None
+        self.losses_today = 0
         self._strats = {}
 
     def strategy(self, name: str | None = None):
@@ -63,6 +65,7 @@ class Engine:
         sd = cfg.get("strategy_defaults", {}) or {}
         self.bots = [Bot(b, sd, saved.get(b["id"], {})) for b in cfg["bots"]]
         self.by_id = {b.id: b for b in self.bots}
+        self._fix_duplicate_strategies(cfg)
         for bot_id, pos in store.positions().items():
             if bot_id in self.by_id:
                 self.by_id[bot_id].position = pos
@@ -112,6 +115,8 @@ class Engine:
         kind = "REPLAY of real prices" if getattr(self.data, "is_replay", False) else ("PRACTICE prices" if self.data.is_demo else "LIVE prices")
         self.note(None, f"Engine started: {kind}, "
                         f"broker={self.broker.name}, balance ${self.starting_balance():,.0f}")
+        for msg in getattr(self, "_startup_notes", []):
+            self.note(None, msg, "warn")
         while not stop.is_set():
             try:
                 self.data.step()
@@ -128,6 +133,7 @@ class Engine:
                 self.day = now.date()
                 for b in self.bots:
                     b.trades_today = 0
+                    b.losses_today = 0
                     b.last_exit = None
                 self.risk.new_day()
             market_open = self.data.market_open()
@@ -205,6 +211,9 @@ class Engine:
         if bot.trades_today >= p["max_trades_per_day"]:
             bot.status = "Done for today (max trades)"
             return
+        if p.get("max_losses_per_day") and bot.losses_today >= p["max_losses_per_day"]:
+            bot.status = "Done for today (too many losses)"
+            return
         if bot.last_exit and now - bot.last_exit < timedelta(minutes=p["cooldown_minutes"]):
             bot.status = "Cooling down"
             return
@@ -272,10 +281,30 @@ class Engine:
         self.store.delete_position(bot.id)
         bot.position = None
         bot.last_exit = now
+        if pnl < 0:
+            bot.losses_today += 1
         bot.status = "Scanning"
         bot.last_action = f"Closed {pos.description}: {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} ({reason})"
         self.note(bot, f"CLOSE {pos.description} {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f}. Why: {reason}",
                   "win" if pnl >= 0 else "loss")
+
+    def _fix_duplicate_strategies(self, cfg: dict):
+        """One-time repair (v1.7): a bot that was switched to the same strategy as another bot on the
+        same ticker (e.g. QQQ Spreads running the 0DTE scalp next to QQQ Scalper) goes back to its own."""
+        if self.store.get("fixed_dup_strategies"):
+            return
+        own = {b["id"]: b["strategy"] for b in cfg["bots"]}
+        fixed = []
+        for b in self.bots:
+            twins = [o for o in self.bots if o is not b and o.symbol == b.symbol and o.strategy_name == b.strategy_name]
+            if twins and b.strategy_name != own.get(b.id) and own.get(b.id) in STRATEGIES:
+                fixed.append(f"{b.name}: {STRATEGIES[b.strategy_name].label} -> {STRATEGIES[own[b.id]].label}")
+                b.strategy_name = own[b.id]
+        if fixed:
+            self.save_bot_settings()
+            log.info("put bots back on their own strategy: %s", "; ".join(fixed))
+            self._startup_notes = ["Put back on its own strategy (it was running the same one as another bot on the same ticker): " + x for x in fixed]
+        self.store.set("fixed_dup_strategies", True)
 
     # ---------------------------------------------------------------- dashboard actions
     def set_strategy(self, bot_id: str, name: str):
@@ -346,6 +375,7 @@ class Engine:
                 bots.append({
                     "id": b.id, "name": b.name, "symbol": b.symbol, "price": round(self.data.last_price(b.symbol), 2),
                     "strategy": b.strategy_name, "strategy_label": STRATEGIES[b.strategy_name].label,
+                    "default_strategy": b.default_strategy,
                     "dte": b.params()["dte"], "allocation": b.allocation, "paused": b.paused, "status": b.status,
                     "last_action": b.last_action, "position": pos,
                     "day_pnl": round(day_r + unreal, 2), "total_pnl": round(sum(t["pnl"] for t in bt) + unreal, 2),

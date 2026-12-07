@@ -42,6 +42,7 @@ function renderBots(bots) {
       <div class="head"><div><div class="name">${esc(b.name)}</div><div class="tick">${esc(b.symbol)} $${b.price.toFixed(2)} · ${b.dte}DTE</div></div>
         <div class="status"><span class="dot ${statusDot(b)}"></span>${esc(b.status)}</div></div>
       <select data-bot="${b.id}" aria-label="Strategy">${strategies.map((s) => `<option value="${s.name}" ${s.name === b.strategy ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
+      ${b.default_strategy && b.strategy !== b.default_strategy ? `<div class="stratnote">Switched from its usual ${esc((strategies.find((s) => s.name === b.default_strategy) || {}).label || b.default_strategy)}. <a href="#" data-restore="${b.id}" data-strat="${b.default_strategy}">Switch back</a></div>` : ""}
       <div class="stats">
         <div class="stat"><div class="l">Today</div><div class="v ${cls(b.day_pnl)}">${money(b.day_pnl, true)}</div></div>
         <div class="stat"><div class="l">All-time</div><div class="v ${cls(b.total_pnl)}">${money(b.total_pnl, true)}</div></div>
@@ -167,6 +168,11 @@ document.addEventListener("change", async (e) => {
 });
 document.addEventListener("click", async (e) => {
   const t = e.target;
+  if (t.dataset && t.dataset.restore) {
+    e.preventDefault();
+    try { await api(`/api/bots/${t.dataset.restore}/strategy`, { strategy: t.dataset.strat }); toast("Switched back"); refresh(); } catch (err) { toast(err.message); }
+    return;
+  }
   try {
     if (t.dataset.pause) { await api(`/api/bots/${t.dataset.pause}/pause`, { paused: t.dataset.paused !== "true" }); refresh(); }
     if (t.dataset.close && confirmClose(t)) { await api(`/api/bots/${t.dataset.close}/close`, {}); toast("Trade closed"); refresh(); }

@@ -6,7 +6,7 @@
 # demo = practice prices (made up) on the real New York clock. Trades only while the
 #        real market is open. No API keys needed.
 # live = real SPY / QQQ / IWM prices and option quotes from Alpaca (needs paper keys).
-config_version: 2
+config_version: 3
 mode: demo
 
 # sim          = paper trade against your made-up balance below (fills at real bid/ask)
@@ -97,13 +97,16 @@ strategy_defaults:
     max_trades_per_day: 3
   scalp_0dte:
     dte: 0
-    take_profit_pct: 0.15
-    stop_loss_pct: 0.15
-    lock_after_pct: 0.08
-    lock_at_pct: 0.02
-    max_hold_minutes: 15
+    otm_steps: -1           # buy one strike in-the-money: moves more with the stock, loses less to time decay
+    take_profit_pct: 0.10   # close at +10%
+    stop_loss_pct: 0.20     # close at -20%
+    lock_after_pct: 0.06    # once up 6%...
+    lock_at_pct: 0.015      # ...close if it falls back to +1.5%
+    max_hold_minutes: 25
     size_pct: 0.10
-    max_trades_per_day: 4
+    max_trades_per_day: 3
+    max_losses_per_day: 2   # stop for the day after 2 losing trades
+    max_spread_pct: 0.06    # skip contracts whose bid/ask gap is more than 6% of the price
   credit_spread:
     dte: 1
     short_delta: 0.15       # sell strikes with ~15 delta (about an 85% chance of expiring worthless)

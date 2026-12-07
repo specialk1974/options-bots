@@ -1,3 +1,3 @@
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 # GitHub repo the app checks for new releases ("owner/name"). Empty = updates off.
 UPDATE_REPO = "specialk1974/options-bots"
