@@ -149,7 +149,7 @@ async function refresh() {
   try {
     state = await api("/api/state");
     strategies = state.strategies;
-    renderHeader(state); renderBots(state.bots); if (window.renderCity) renderCity(state); renderBoard(state.leaderboard); renderFeed(state.events);
+    renderHeader(state); renderBots(state.bots); window.__lastState = state; if (window.renderCity) renderCity(state); renderBoard(state.leaderboard); renderFeed(state.events);
   } catch (e) { $("clock").textContent = "Can't reach the bots. Is run.py still running?"; }
 }
 let slow = 0;

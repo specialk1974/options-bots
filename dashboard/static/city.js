@@ -111,6 +111,7 @@
   }
 
   window.renderCity = function (state) {
+    if (document.getElementById("city").classList.contains("three")) return;
     const root = document.getElementById("city");
     if (!root || !state) return;
     if (!built) buildScene(root);

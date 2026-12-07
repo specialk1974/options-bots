@@ -20,7 +20,7 @@
 </header>
 
 <section class="city" id="city"></section>
-<div class="citylegend">Each tower is a bot. Taller = more money made all-time · window color = today (green up, red down) · rooftop light: <i class="lg b"></i>scanning <i class="lg g"></i>in a trade <i class="lg a"></i>paused/stopped · spotlights = trade open · click a tower for details</div>
+<div class="citylegend">Each tower is a bot. Taller = more money made all-time · window glow = today (green up, red down) · rooftop beacon: <i class="lg b"></i>scanning <i class="lg g"></i>in a trade <i class="lg a"></i>paused/stopped · searchlights = trade open · shape = strategy</div>
 <main>
   <section class="kpis">
     <div class="kpi hero"><div class="lbl">Account value</div><div class="val" id="equity">–</div><div class="hint" id="startBal"></div></div>
@@ -82,6 +82,8 @@
 </main>
 <div id="toast" class="toast" hidden></div>
 <script src="/static/city.js"></script>
+<script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js"}}</script>
+<script type="module" src="/static/city3d.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
