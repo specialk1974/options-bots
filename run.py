@@ -24,7 +24,7 @@ import yaml
 
 from bots import settings as app_settings
 from bots.broker import AlpacaPaperBroker, SimBroker
-from bots.data import AlpacaData, DemoData, ReplayData
+from bots.data import AlpacaData, DemoData, ReplayData, simulated_history
 from bots.market_hours import MarketClock
 from bots.engine import Engine
 from bots.paths import FROZEN, HOME, RES
@@ -69,7 +69,7 @@ def keys() -> tuple[str, str]:
             s.get("alpaca_secret_key") or os.environ.get("ALPACA_SECRET_KEY", ""))
 
 
-def build(cfg: dict, mode: str, reset: bool = False) -> Engine:
+def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) -> Engine:
     key, secret = keys()
     symbols = [b["symbol"].upper() for b in cfg["bots"]]
     (HOME / "data").mkdir(exist_ok=True)
@@ -95,7 +95,8 @@ def build(cfg: dict, mode: str, reset: bool = False) -> Engine:
     elif mode == "replay":
         st = app_settings.load()
         data = ReplayData(symbols, key, secret, seconds_per_minute=float(st.get("replay_speed", 2.0)),
-                          days=int(st.get("replay_days", 5)), stock_feed=cfg.get("live", {}).get("stock_feed", "iex"))
+                          days=int(st.get("replay_days", 5)), stock_feed=cfg.get("live", {}).get("stock_feed", "iex"),
+                          loader=simulated_history if simulated else None)
     else:
         lv = cfg.get("live", {})
         data = AlpacaData(symbols, key, secret, loop_seconds=float(lv.get("loop_seconds", 15)),
@@ -173,24 +174,32 @@ def main():
 
     s = app_settings.load()
     mode = "demo" if args.demo else "live" if args.live else (s.get("mode") or cfg.get("mode", "demo"))
-    if args.reset and mode == "replay":
-        pass
     notice = ""
-    if mode in ("live", "replay") and not all(keys()):
-        notice = f"{'Live' if mode == 'live' else 'Replay'} mode needs your Alpaca paper keys. Running practice prices until you add them in Settings."
+    simulated = False
+    if mode == "replay" and not all(keys()):
+        notice = ("Replay is using simulated prices on the sped-up clock because no Alpaca keys are saved. "
+                  "Add your Alpaca paper keys in Settings to replay real market prices.")
+        simulated = True
+    elif mode == "live" and not all(keys()):
+        notice = ("Live mode needs your Alpaca paper keys. Running practice prices on the real clock until you add them. "
+                  "To test right now, switch Market data to Replay.")
         mode = "demo"
     try:
-        engine = build(cfg, mode, args.reset)
+        engine = build(cfg, mode, args.reset, simulated)
     except (RuntimeError, SystemExit, Exception) as e:
-        if mode == "demo":
+        if mode == "demo" or simulated:
             raise
         logging.getLogger("app").error("could not start %s mode: %s", mode, e)
         why = str(e)
         if "Max retries" in why or "Connection" in why:
-            why = "couldn't reach Alpaca. Check your internet connection"
-        notice = f"Couldn't start {mode} mode: {why[:160]}. Running practice prices instead."
-        mode = "demo"
-        engine = build(cfg, mode, args.reset)
+            why = "couldn't reach Alpaca. Check your internet connection and keys"
+        if mode == "replay":
+            notice = f"Couldn't download real prices ({why[:140]}). Replaying simulated prices on the sped-up clock instead."
+            engine = build(cfg, "replay", True, simulated=True)
+        else:
+            notice = f"Couldn't start live mode ({why[:140]}). Running practice prices instead."
+            mode = "demo"
+            engine = build(cfg, mode, args.reset)
     engine.mode = mode
     engine.notice = notice
     engine.market_clock = MarketClock(*keys())

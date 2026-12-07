@@ -62,10 +62,10 @@ function renderBots(bots) {
 
 function renderHeader(s) {
   const r = s.risk;
-  $("clock").textContent = `v${s.version || ""} · ${s.replay ? "replay of real prices" : s.demo ? "practice prices" : "live prices"} · paper money`;
+  $("clock").textContent = `v${s.version || ""} · ${s.replay ? (s.replay.simulated ? "replay, simulated prices" : "replay of real prices") : s.demo ? "practice prices" : "live prices"} · paper money`;
   $("noticeBar").hidden = !s.notice; $("noticeBar").textContent = s.notice || "";
   $("badges").innerHTML = [
-    s.replay ? `<span class="badge demo">REPLAY · real prices</span>` : s.demo ? `<span class="badge demo">PRACTICE PRICES</span>` : `<span class="badge on">LIVE PRICES</span>`,
+    s.replay ? `<span class="badge demo">REPLAY · ${s.replay.simulated ? "simulated" : "real"} prices</span>` : s.demo ? `<span class="badge demo">PRACTICE PRICES</span>` : `<span class="badge on">LIVE PRICES</span>`,
     `<span class="badge on">PAPER · ${s.broker === "sim" ? "simulated balance" : "Alpaca paper"}</span>`,
     `<span class="badge ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "warn" : "on") : "off"}">Kill switch: ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "ENGAGED" : "armed") : "off"}</span>`,
     `<span class="badge ${r.loss_cap_enabled ? (r.cap_hit_today ? "warn" : "on") : "off"}">Loss cap: ${r.loss_cap_enabled ? (r.cap_hit_today ? "HIT" : money(r.max_daily_loss)) : "off"}</span>`,
@@ -263,7 +263,7 @@ function tickClocks() {
   if (!state || !state.us_market) return;
   const um = state.us_market, m = $("mkt");
   m.className = "mkt " + um.state;
-  $("mktState").textContent = STATE_TEXT[um.state] || "US market";
+  $("mktState").textContent = (state.replay ? "Real " : "") + (STATE_TEXT[um.state] || "US market");
   const open = um.state === "open", t = new Date(open ? um.next_close : um.next_open), left = t - Date.now();
   const syd = t.toLocaleString("en-AU", { timeZone: "Australia/Sydney", weekday: "short", hour: "numeric", minute: "2-digit", hour12: true });
   $("mktCount").textContent = open ? `closes in ${span(left)} (${syd} Sydney)` : `opens in ${span(left)} (${syd} Sydney)`;
@@ -282,7 +282,7 @@ function tickClocks() {
     const now = new Date(state.now);
     $("rp").className = "mkt replay " + (rp.finished ? "closed" : state.market_open ? "open" : "closed");
     $("rpState").textContent = rp.finished ? "Replay finished" : "Replay " + now.toLocaleString("en-AU", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) + " NY";
-    $("rpCount").textContent = rp.finished ? "Save & restart in Settings to replay again" : `day ${rp.day} of ${rp.days} · 1 market minute every ${rp.speed}s`;
+    $("rpCount").textContent = rp.finished ? "Save & restart in Settings to replay again" : `${rp.simulated ? "simulated prices" : "real prices"} · day ${rp.day} of ${rp.days} · 1 min every ${rp.speed}s`;
   }
 }
 tickClocks(); setInterval(tickClocks, 1000);

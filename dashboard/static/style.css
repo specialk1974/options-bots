@@ -152,3 +152,4 @@ h2{font-size:15px;margin:0}
 .alertbanner.warn{background:#3d2e0f;border:2px solid #f59e0b;color:#fde68a}
 @keyframes drop{from{transform:translate(-50%,-30px);opacity:0}to{transform:translate(-50%,0);opacity:1}}
 .top{flex-wrap:wrap}
+.mkt.replay{background:#1d1640;border-color:#7c5cff}.mkt.replay .ms{font-size:15px}
