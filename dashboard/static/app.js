@@ -85,10 +85,8 @@ function renderHeader(s) {
   $("winRate").textContent = s.win_rate === null ? "–" : s.win_rate + "%";
   $("tradeCount").textContent = `${s.trades} closed trades`;
   $("openPos").textContent = s.open_positions;
-  if (s.update) {
-    $("verInfo").textContent = `version ${s.version}`;
-    $("updStatus").textContent = s.update.status;
-  }
+  $("verInfo").textContent = `version ${s.version}`;
+  renderUpdate(s.update, s);
   $("errorBar").hidden = !s.error; $("errorBar").textContent = s.error ? "Problem talking to the market data: " + s.error : "";
 }
 
@@ -215,9 +213,62 @@ $("saveSettings").addEventListener("click", async () => {
     setTimeout(() => location.reload(), 6000);
   } catch (err) { toast(err.message); }
 });
+let helpShown = false;
+const UPD_LABEL = { idle: ["Not checked", "idle"], no_token: ["Needs token", "bad"], checking: ["Checking…", "busy"],
+  up_to_date: ["Up to date", "ok"], downloading: ["Downloading", "busy"], ready: ["Ready to install", "ready"],
+  installing: ["Installing…", "busy"], error: ["Problem", "bad"], source: ["Update available", "ready"] };
+function renderUpdate(u, s) {
+  $("dataDir").textContent = s.data_dir || "";
+  const modeName = { live: "Live", replay: "Replay", demo: "Practice" }[s.mode] || s.mode;
+  $("acctMode").textContent = `showing the ${modeName} account`;
+  const rp = s.replay;
+  $("startOver").textContent = startArmed ? `Click again to wipe the ${modeName} account` : (s.mode === "replay" && rp && rp.finished ? "Start a new replay" : `Start over (${modeName})…`);
+  $("tempBar").hidden = !(u && u.from_temp);
+  if (!u) { $("updState").textContent = "Off"; $("updStatus").textContent = "Updates are not set up in this copy."; return; }
+  const [lbl, cls] = UPD_LABEL[u.state] || [u.state, "idle"];
+  $("updState").textContent = lbl; $("updState").className = "updstate " + cls;
+  $("updStatus").textContent = u.status;
+  $("updBar").hidden = u.state !== "downloading"; $("updBarFill").style.width = (u.progress || 0) + "%";
+  $("installNow").hidden = u.state !== "ready";
+  $("updLink").href = u.release_url || "#"; $("updLink").hidden = !u.release_url;
+  $("updMeta").textContent = `You have v${u.version}` + (u.latest ? ` · newest is v${u.latest}` : "") + (u.last_checked ? ` · last checked ${u.last_checked}` : "") + (u.token_set ? "" : " · no update token saved");
+  if (!helpShown && (u.state === "no_token" || (u.state === "error" && /token/i.test(u.status)))) { helpShown = true; $("tokenHelp").open = true; }
+  const b = $("updBanner");
+  if (u.state === "ready" || u.state === "installing") {
+    b.className = "noticebar updbanner"; b.hidden = false;
+    b.innerHTML = u.state === "ready" ? `Update v${u.latest} is downloaded. <button class="btn go" onclick="installUpdate()">Install now</button> <span class="muted">or it installs by itself when no bot is in a trade. Your account carries over.</span>` : "Installing the update. The app will close and reopen in a few seconds…";
+  } else if (u.state === "no_token" || (u.state === "error" && /token/i.test(u.status))) {
+    b.className = "noticebar updbanner bad"; b.hidden = false;
+    b.textContent = "Automatic updates aren't working: " + u.status + " (see Updates at the bottom of the page)";
+  } else b.hidden = true;
+}
+async function installUpdate() {
+  try { await api("/api/update/install", {}); toast("Installing update. The app will reopen in a few seconds…"); setTimeout(() => location.reload(), 15000); }
+  catch (err) { toast(err.message); }
+}
+window.installUpdate = installUpdate;
+$("installNow").addEventListener("click", installUpdate);
 $("checkUpdate").addEventListener("click", async () => {
-  $("updStatus").textContent = "Checking…";
-  try { const u = await api("/api/update/check", {}); $("updStatus").textContent = u.status || "Updates not set up"; } catch (err) { toast(err.message); }
+  $("updState").textContent = "Checking…"; $("updState").className = "updstate busy";
+  try { const u = await api("/api/update/check", {}); if (state) renderUpdate(u, state); } catch (err) { toast(err.message); }
+});
+$("moveDesk").addEventListener("click", async () => {
+  try { const r = await api("/api/app/move-to-desktop", {}); toast("Copied to " + r.path + ". Reopening from the Desktop…"); }
+  catch (err) { toast(err.message); }
+});
+let startArmed = false, startTimer = null;
+$("startOver").addEventListener("click", async () => {
+  const mode = state ? state.mode : "demo";
+  if (!startArmed) {
+    startArmed = true; $("startOver").classList.add("armed");
+    if (state) renderUpdate(state.update, state);
+    clearTimeout(startTimer);
+    startTimer = setTimeout(() => { startArmed = false; $("startOver").classList.remove("armed"); if (state) renderUpdate(state.update, state); }, 6000);
+    return;
+  }
+  startArmed = false; $("startOver").classList.remove("armed");
+  try { await api("/api/account/reset", { mode, confirm: "START OVER" }); toast("Starting over (a backup was kept). Restarting…"); setTimeout(() => location.reload(), 6000); }
+  catch (err) { toast(err.message); }
 });
 loadSettings().catch(() => {});
 window.addEventListener("resize", () => renderChart().catch(() => {}));
@@ -282,7 +333,7 @@ function tickClocks() {
     const now = new Date(state.now);
     $("rp").className = "mkt replay " + (rp.finished ? "closed" : state.market_open ? "open" : "closed");
     $("rpState").textContent = rp.finished ? "Replay finished" : "Replay " + now.toLocaleString("en-AU", { timeZone: "America/New_York", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) + " NY";
-    $("rpCount").textContent = rp.finished ? "Save & restart in Settings to replay again" : `${rp.simulated ? "simulated prices" : "real prices"} · day ${rp.day} of ${rp.days} · 1 min every ${rp.speed}s`;
+    $("rpCount").textContent = rp.finished ? "Start a new replay in Settings (bottom of the page)" : `${rp.simulated ? "simulated prices" : "real prices"} · day ${rp.day} of ${rp.days} · 1 min every ${rp.speed}s`;
   }
 }
 tickClocks(); setInterval(tickClocks, 1000);

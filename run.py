@@ -75,29 +75,31 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
     symbols = [b["symbol"].upper() for b in cfg["bots"]]
     (HOME / "data").mkdir(exist_ok=True)
     db = HOME / "data" / f"{mode}.db"
-    if mode == "replay":
-        reset = True  # every replay is a fresh test run (its results live on in the session reports)
-    if reset and db.exists():
+    st = app_settings.load()
+    if (reset or st.get(f"reset_{mode}")) and db.exists():
+        # Only ever done when you ask for it (Start over button or --reset). A backup is kept.
+        backups = HOME / "data" / "backups"
+        backups.mkdir(parents=True, exist_ok=True)
+        from datetime import datetime as _dt
+        shutil.copy(db, backups / f"{mode}-{_dt.now():%Y%m%d-%H%M%S}.db")
         db.unlink()
-    if mode == "demo" and db.exists():
-        import sqlite3
-        from datetime import datetime, timedelta
-        try:
-            with sqlite3.connect(db) as c:
-                row = c.execute("SELECT MAX(closed_at) FROM trades").fetchone()
-            if row and row[0] and datetime.fromisoformat(row[0]) > datetime.now(ET) + timedelta(hours=12):
-                db.rename(db.with_name("demo-old-fast-clock.db"))  # old sped-up demo results, kept but not shown
-        except Exception:
-            pass
+    if st.get(f"reset_{mode}"):
+        app_settings.save({f"reset_{mode}": False})
     store = Store(str(db))
     if mode == "demo":
         fast = float(os.environ.get("OPTIONSBOTS_FAST_DEMO", "0") or 0)  # testing only
         data = DemoData(symbols, loop_seconds=5, fast=fast > 0, seconds_per_minute=fast)
     elif mode == "replay":
-        st = app_settings.load()
+        from datetime import datetime as _dt
+        pos = store.get("replay_pos")
+        sim_before = store.get("replay_simulated")
+        if pos and sim_before is not None and bool(sim_before) != bool(simulated):
+            pos = None  # switched between simulated and real prices: start this replay at its first day
         data = ReplayData(symbols, key, secret, seconds_per_minute=float(st.get("replay_speed", 2.0)),
                           days=int(st.get("replay_days", 5)), stock_feed=cfg.get("live", {}).get("stock_feed", "iex"),
-                          loader=simulated_history if simulated else None)
+                          loader=simulated_history if simulated else None,
+                          resume_at=_dt.fromisoformat(pos) if pos else None)
+        store.set("replay_simulated", bool(simulated))
     else:
         lv = cfg.get("live", {})
         data = AlpacaData(symbols, key, secret, loop_seconds=float(lv.get("loop_seconds", 15)),
@@ -131,13 +133,13 @@ def finish_session():
         SESSION.finish()
 
 
-def restart(exit_only: bool = False):
-    """Start a fresh copy of the app (unless exit_only) and quit this one."""
+def restart(exit_only: bool = False, exe: str | None = None):
+    """Start a fresh copy of the app (unless exit_only) and quit this one.
+    exe: start a different copy of the app instead (used after moving it to the Desktop)."""
     logging.getLogger("app").info("restarting")
     finish_session()
     if not exit_only:
-        cmd = [sys.executable, "--no-browser"] if FROZEN else [sys.executable, str(RES / "run.py"), "--no-browser"]
-        cmd = [c for c in cmd if c != "--no-browser"]
+        cmd = [exe] if exe else ([sys.executable] if FROZEN else [sys.executable, str(RES / "run.py")])
         threading.Timer(1.0, lambda: subprocess.Popen(cmd, env=fresh_env())).start()
         threading.Timer(1.5, lambda: os._exit(0)).start()
     else:
@@ -205,7 +207,7 @@ def main():
             why = "couldn't reach Alpaca. Check your internet connection and keys"
         if mode == "replay":
             notice = f"Couldn't download real prices ({why[:140]}). Replaying simulated prices on the sped-up clock instead."
-            engine = build(cfg, "replay", True, simulated=True)
+            engine = build(cfg, "replay", False, simulated=True)
         else:
             notice = f"Couldn't start live mode ({why[:140]}). Running practice prices instead."
             mode = "demo"

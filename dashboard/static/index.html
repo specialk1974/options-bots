@@ -39,6 +39,8 @@
 
   <div id="errorBar" class="errorbar" hidden></div>
   <div id="noticeBar" class="noticebar" hidden></div>
+  <div id="tempBar" class="noticebar warnbar" hidden><b>The app is running from inside the zip file.</b> Windows deletes that copy when you close it, so updates can't be saved. <button class="btn" id="moveDesk">Move app to my Desktop</button> <span class="muted">(then open it from the Desktop from now on)</span></div>
+  <div id="updBanner" class="noticebar updbanner" hidden></div>
 
   <section class="bots" id="bots"></section>
 
@@ -102,9 +104,35 @@
       <label>Update token <input type="password" id="setGh" placeholder="GitHub token" autocomplete="off"></label>
       <label class="sw"><input type="checkbox" id="setAuto"><span></span> Auto-update</label>
       <button class="btn" id="saveSettings">Save &amp; restart</button>
-      <button class="btn" id="checkUpdate">Check for updates</button>
     </div>
-    <div class="muted" id="updStatus" style="margin-top:8px"></div>
+    <div class="twobox">
+      <div class="subbox">
+        <div class="subhead"><b>Your paper account</b> <span class="muted" id="acctMode"></span></div>
+        <p class="muted small">Live, Replay and Practice each keep their own paper account. Each one picks up where it left off after you close the app, restart it, install an update or download a new copy. Nothing is wiped unless you click <b>Start over</b>, and even then a backup copy is kept.</p>
+        <p class="muted small">Saved on this PC in <code id="dataDir"></code></p>
+        <button class="btn danger" id="startOver">Start over…</button>
+      </div>
+      <div class="subbox" id="updBox">
+        <div class="subhead"><b>Updates</b> <span class="updstate" id="updState">…</span></div>
+        <div id="updStatus" class="small"></div>
+        <div class="updbar" id="updBar" hidden><i id="updBarFill"></i></div>
+        <div class="row">
+          <button class="btn" id="checkUpdate">Check for updates</button>
+          <button class="btn go" id="installNow" hidden>Install now</button>
+          <a class="btn" id="updLink" href="#" target="_blank" rel="noopener">Download from GitHub</a>
+        </div>
+        <div class="muted small" id="updMeta"></div>
+        <details id="tokenHelp" class="small"><summary>How to make the update token</summary>
+          <ol>
+            <li>On github.com open your profile picture &gt; Settings &gt; Developer settings &gt; Personal access tokens &gt; <b>Fine-grained tokens</b> &gt; Generate new token.</li>
+            <li>Name it OptionsBots and pick an expiry (1 year is fine).</li>
+            <li>Repository access: <b>Only select repositories</b> &gt; <b>options-bots</b>.</li>
+            <li>Permissions &gt; Repository permissions &gt; <b>Contents: Read-only</b>.</li>
+            <li>Generate, copy it, paste it into <b>Update token</b> above and click <b>Save &amp; restart</b>.</li>
+          </ol>
+        </details>
+      </div>
+    </div>
   </section>
 </main>
 <div id="toast" class="toast" hidden></div>

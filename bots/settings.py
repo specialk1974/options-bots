@@ -8,7 +8,8 @@ import os
 from .paths import HOME
 
 FILE = HOME / "settings.json"
-KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "github_token", "auto_update", "replay_speed", "replay_days")
+KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "github_token", "auto_update", "replay_speed", "replay_days",
+        "reset_demo", "reset_replay", "reset_live")
 
 
 def load() -> dict:

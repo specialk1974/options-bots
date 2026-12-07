@@ -285,13 +285,16 @@ class ReplayData(DemoData):
     is_replay = True
 
     def __init__(self, symbols: list[str], api_key: str = "", secret_key: str = "", seconds_per_minute: float = 2.0,
-                 days: int = 5, stock_feed: str = "iex", loader=None):
+                 days: int = 5, stock_feed: str = "iex", loader=None, resume_at: datetime | None = None):
         self.symbols = sorted(set(symbols))
         self.speed = seconds_per_minute
         self.fast = True
         self.rng = random.Random(1)
         self._key, self._secret, self._feed = api_key, secret_key, stock_feed
         self.simulated = loader is simulated_history
+        self._since = resume_at.astimezone(ET).date() if resume_at else None
+        if self._since:  # make sure the download reaches back to where we left off
+            days = max(days, _weekdays_between(self._since, datetime.now(ET).date()) + 1)
         loaded = (loader or self._alpaca_loader)(self.symbols, days)
         if not loaded:
             raise RuntimeError("Couldn't download recent market history from Alpaca for the replay.")
@@ -300,7 +303,35 @@ class ReplayData(DemoData):
         self.iv = 0.18
         self.day_i = 0
         self.finished = False
+        if resume_at:
+            self._resume(resume_at.astimezone(ET))
+        else:
+            self._start_day()
+
+    def _resume(self, at: datetime):
+        """Carry on from where the last run stopped."""
+        later = [i for i, (d, _) in enumerate(self.days) if d >= at.date()]
+        if not later:
+            self.day_i = len(self.days) - 1
+            self._start_day()
+            self.finished = True
+            return
+        self.day_i = later[0]
         self._start_day()
+        if self.days[self.day_i][0] == at.date():
+            target = min(at, datetime.combine(at.date(), MARKET_CLOSE, ET))
+            while self.clock < target:
+                self.clock += timedelta(minutes=1)
+                self._advance_bars()
+
+    def _advance_bars(self):
+        for s in self.symbols:
+            src = self.src[s]
+            while self.ptr[s] < len(src) and src[self.ptr[s]]["t"] < self.clock:
+                b = src[self.ptr[s]]
+                self._bars[s].append(b)
+                self.price[s] = b["c"]
+                self.ptr[s] += 1
 
     # ---- loading -------------------------------------------------------
     def _alpaca_loader(self, symbols, days):
@@ -313,7 +344,7 @@ class ReplayData(DemoData):
             raise SystemExit("Replay needs your Alpaca paper keys (Settings on the dashboard).")
         client = StockHistoricalDataClient(self._key, self._secret)
         today = datetime.now(ET).date()
-        start = datetime.combine(today - timedelta(days=days * 2 + 6), MARKET_OPEN, ET)
+        start = datetime.combine(today - timedelta(days=int(days * 1.6) + 6), MARKET_OPEN, ET)
         end = datetime.combine(today, time(0, 0), ET)       # whole days only, never today
         bs = client.get_stock_bars(StockBarsRequest(symbol_or_symbols=symbols, timeframe=TimeFrame.Minute,
                                                     start=start, end=end, feed=DataFeed(self._feed)))
@@ -378,13 +409,7 @@ class ReplayData(DemoData):
             self._start_day()
             return
         self.clock += timedelta(minutes=1)
-        for s in self.symbols:
-            src = self.src[s]
-            while self.ptr[s] < len(src) and src[self.ptr[s]]["t"] < self.clock:
-                b = src[self.ptr[s]]
-                self._bars[s].append(b)
-                self.price[s] = b["c"]
-                self.ptr[s] += 1
+        self._advance_bars()
 
     def expiry_for(self, symbol: str, dte: int) -> date:
         return _add_weekdays(self.clock.date(), dte)
@@ -404,11 +429,20 @@ def group_days(rows: dict, symbols: list[str], days: int):
     return good[-days:]
 
 
+def _weekdays_between(a: date, b: date) -> int:
+    n, d = 0, a
+    while d < b:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            n += 1
+    return n
+
+
 def simulated_history(symbols: list[str], days: int):
     """Made-up minute prices for the last few weekdays. Used by Replay when real history
     can't be downloaded (no Alpaca keys yet, or no internet), so Replay always has a
-    sped-up clock to trade on."""
-    gen = DemoData(symbols, fast=True, seconds_per_minute=0)
+    sped-up clock to trade on. Each date always produces the same prices, so a replay
+    can be resumed after the app restarts."""
     rows = {s: [] for s in symbols}
     day = datetime.now(ET).date() - timedelta(days=1)
     dates = []
@@ -417,6 +451,10 @@ def simulated_history(symbols: list[str], days: int):
             dates.append(day)
         day -= timedelta(days=1)
     for d in reversed(dates):
+        seed = int(d.strftime("%Y%m%d"))
+        gen = DemoData(symbols, fast=True, seconds_per_minute=0, seed=seed)
+        r = random.Random(seed)
+        gen.price = {s: DemoData.START_PRICES.get(s, 100.0) * (1 + r.uniform(-0.03, 0.03)) for s in symbols}
         gen.clock = datetime.combine(d, MARKET_OPEN, ET)
         gen._bars = {s: [] for s in symbols}
         for _ in range(390):

@@ -30,6 +30,8 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
         snap["version"] = VERSION
         snap["mode"] = getattr(engine, "mode", "demo")
         snap["update"] = updater.info() if updater else None
+        from bots.paths import HOME
+        snap["data_dir"] = str(HOME)
         return snap
 
     @app.get("/api/settings")
@@ -89,10 +91,45 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
 
     @app.post("/api/update/check")
     def check_update():
-        if updater:
-            updater.check()
-            updater.try_install()
-        return updater.info() if updater else {}
+        import threading
+        if not updater:
+            return {}
+        if updater.state not in ("checking", "downloading", "installing"):
+            def run():
+                updater.check()
+                updater.try_install()
+            threading.Thread(target=run, daemon=True, name="update-check").start()
+            updater.state, updater.status = "checking", "Checking for updates…"
+        return updater.info()
+
+    @app.post("/api/update/install")
+    def install_update():
+        if not updater or not updater.try_install(force=True):
+            raise HTTPException(400, "No downloaded update to install yet. Click Check for updates first.")
+        return {"ok": True}
+
+    @app.post("/api/app/move-to-desktop")
+    def move_app_to_desktop():
+        from bots.updater import move_to_desktop
+        try:
+            dest = move_to_desktop()
+        except Exception as e:
+            raise HTTPException(500, f"couldn't copy the app to your Desktop: {e}")
+        if restart:
+            restart(exe=dest)
+        return {"ok": True, "path": dest}
+
+    @app.post("/api/account/reset")
+    def account_reset(body: dict = Body(...)):
+        mode = body.get("mode") or getattr(engine, "mode", "demo")
+        if mode not in ("demo", "live", "replay"):
+            raise HTTPException(400, "mode must be live, replay or demo")
+        if body.get("confirm") != "START OVER":
+            raise HTTPException(400, "not confirmed")
+        app_settings.save({f"reset_{mode}": True})
+        if restart:
+            restart()
+        return {"ok": True}
 
     @app.post("/api/restart")
     def do_restart():

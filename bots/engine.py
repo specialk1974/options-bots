@@ -150,6 +150,8 @@ class Engine:
                     b.status = "Error"
                     b.last_action = str(e)[:160]
                     log.error("%s failed: %s\n%s", b.name, e, traceback.format_exc())
+            if getattr(self.data, "is_replay", False):
+                self.store.set("replay_pos", now.isoformat())  # so a restart carries on from here
             minute = now.replace(second=0, microsecond=0)
             if market_open and minute != self.last_equity_minute:
                 self.last_equity_minute = minute
