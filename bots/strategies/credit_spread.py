@@ -21,6 +21,23 @@ class CreditSpread(Strategy):
         "entry_start": "10:00", "entry_end": "14:30",
     }
 
+    looking_for = "a steady trend to sell a spread against"
+
+    def checks(self, ctx: Context, side: str):
+        p = ctx.p
+        bull = side == "bull"
+        f, s = ctx.ema(p["ema_fast"])[-1], ctx.ema(p["ema_slow"])[-1]
+        c, vw = ctx.closes[-1], ctx.vwap()[-1]
+        r = ctx.rsi(14)[-1]
+        lo, hi = (45, 75) if bull else (25, 55)
+        return [
+            ("60+ minutes of data", len(ctx.closes) >= 60),
+            (f"EMA{p['ema_fast']} {'above' if bull else 'below'} EMA{p['ema_slow']}", f > s if bull else f < s),
+            (f"price {'above' if bull else 'below'} VWAP {vw:.2f}", c > vw if bull else c < vw),
+            (f"slow trend {'up' if bull else 'down'}", ctx.trend() == (1 if bull else -1)),
+            (f"RSI {r:.0f} in {lo}-{hi}", lo <= r <= hi),
+        ]
+
     def entry(self, ctx: Context):
         p = ctx.p
         if len(ctx.closes) < 60:

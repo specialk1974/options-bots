@@ -85,6 +85,26 @@ class Strategy:
     def plan(self, ctx: Context, sig: Signal) -> Optional[OrderPlan]:
         raise NotImplementedError
 
+    # --- what the bot is watching, for the trading-room screens ---
+    looking_for = "a setup"
+
+    def checks(self, ctx: Context, side: str) -> list[tuple[str, bool]]:
+        """The entry conditions for one side ("bull"/"bear"), each with whether it is met right now."""
+        return []
+
+    def scan(self, ctx: Context) -> dict:
+        p = ctx.p
+        if len(ctx.closes) < 3:
+            return {"looking_for": self.looking_for, "side": None, "checks": [], "ready": 0}
+        f, s = ctx.ema(p.get("ema_fast", 9))[-1], ctx.ema(p.get("ema_slow", 21))[-1]
+        side = "bull" if f >= s else "bear"
+        try:
+            checks = [{"t": t, "ok": bool(ok)} for t, ok in self.checks(ctx, side)]
+        except (IndexError, ZeroDivisionError, ValueError):
+            checks = []
+        ready = round(100 * sum(c["ok"] for c in checks) / len(checks)) if checks else 0
+        return {"looking_for": self.looking_for, "side": side, "checks": checks, "ready": ready}
+
     # --- shared exits: profit target, stop loss, max hold time ---
     def exit(self, ctx: Context, pos: Position) -> Optional[str]:
         p = ctx.p

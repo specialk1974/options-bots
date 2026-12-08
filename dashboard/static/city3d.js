@@ -4,13 +4,16 @@
 //   floating tag      = name, live status, today's P&L
 //   Treasury dome     = whole account (value, today, all-time); the orb above it links to every bot
 //   backdrop          = live price chart
-// Drag to rotate, scroll to zoom, click a tower to jump to its card.
+//   traffic           = cars on the ring road, an elevated train and a highway; busier when bots are working.
+//                       a gold truck carries each win from the tower to the Treasury (red for a loss)
+// Drag to rotate, scroll to zoom, click a tower to step inside its trading room (room3d.js).
 import * as THREE from "three";
 import { OrbitControls } from "./vendor/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "./vendor/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "./vendor/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "./vendor/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "./vendor/jsm/postprocessing/OutputPass.js";
+import { createRoom } from "./room3d.js";
 
 const root = document.getElementById("city");
 const webglOk = (() => { try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch { return false; } })();
@@ -80,7 +83,7 @@ function start() {
   renderer.toneMappingExposure = 1.15;
   root.appendChild(renderer.domElement);
   const labels = document.createElement("div"); labels.className = "labels3d"; root.appendChild(labels);
-  const hint = document.createElement("div"); hint.className = "hint3d"; hint.textContent = "drag to rotate · scroll to zoom · click a tower"; root.appendChild(hint);
+  const hint = document.createElement("div"); hint.className = "hint3d"; hint.textContent = "drag to rotate · scroll to zoom · click a tower to go inside"; root.appendChild(hint);
 
   const clock = new THREE.Clock();
   const scene = new THREE.Scene();
@@ -98,7 +101,8 @@ function start() {
   controls.addEventListener("end", () => { idleTimer = setTimeout(() => (userMoved = false), 15000); });
 
   const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
+  const renderPass = new RenderPass(scene, camera);
+  composer.addPass(renderPass);
   const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.6, 0.45, 0.8);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
@@ -328,7 +332,7 @@ function start() {
     const el = document.createElement("div"); el.className = "tlabel neon";
     el.style.setProperty("--c", BEAM[st]);
     el.innerHTML = `<div class="n">${esc(b.name)}</div><div class="st"></div><div class="p"></div>`;
-    el.onclick = () => focusCard(b.id);
+    el.onclick = () => enterRoom(b.id);
     return { id: b.id, group: g, top, beam, core, rings, plate, label: el, st, mats, beamColor, under, pulse: st === "scan" || st === "err", lift: i % 2 ? 30 : 16 };
   }
 
@@ -399,7 +403,10 @@ function start() {
       updateTag(cur.t, b);
     });
     if (changed) { scene.updateMatrixWorld(true); rebuildLinks(); }
-    for (const [kind, id, pnl] of happened) { const tw = towers.get(id)?.t; if (tw) (kind === "close" ? onClose(tw, pnl) : onOpen(tw)); }
+    for (const [kind, id, pnl] of happened) { const tw = towers.get(id)?.t; if (tw) (kind === "close" ? onClose(tw, pnl) : onOpen(tw)); room.event(kind, id, pnl); }
+    room.update(state);
+    activity = state.market_open ? 0.45 + 0.75 * state.bots.filter((b) => b.position || b.status === "Scanning").length / Math.max(1, n) : 0.3;
+    botMood = state.bots.map((b) => statusOf(b));
     updateTicker(state);
     // treasury
     const dc = state.day_pnl > 0 ? "up" : state.day_pnl < 0 ? "down" : "";
@@ -455,6 +462,7 @@ function start() {
     shockwave(tw.group.position, color, 26);
     burst(worldTop(tw, win ? 34 : 6), win);
     popText(tw, (win ? "+" : "-") + "$" + Math.abs(pnl).toLocaleString(undefined, { maximumFractionDigits: 0 }), win);
+    sendTruck(tw, win);
   }
   function onOpen(tw) {
     ignite.set(tw.id, now());
@@ -511,6 +519,118 @@ function start() {
     }
   }
 
+  // ---------- traffic: ring road, elevated train, distant highway, money trucks ----------
+  let activity = 0.5, botMood = [];
+  const ROAD_R = 95;
+  { const road = new THREE.Mesh(new THREE.RingGeometry(ROAD_R - 4, ROAD_R + 4, 160), new THREE.MeshStandardMaterial({ color: "#151150", roughness: 0.9 }));
+    road.rotation.x = -Math.PI / 2; road.position.set(PC.x, 0.04, PC.z); scene.add(road);
+    for (const r of [ROAD_R - 4, ROAD_R + 4]) { const e = new THREE.Mesh(new THREE.RingGeometry(r - 0.15, r + 0.15, 160), glowMat("#5d6cff", 0.8)); e.rotation.x = -Math.PI / 2; e.position.set(PC.x, 0.07, PC.z); scene.add(e); }
+    const dash = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.35, 2.4), glowMat("#ffe9a8", 0.75), 90);
+    for (let k = 0; k < 90; k++) { const a = (k / 90) * Math.PI * 2; m4.compose(new THREE.Vector3(PC.x + Math.cos(a) * ROAD_R, 0.08, PC.z + Math.sin(a) * ROAD_R), new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, -a, "YXZ")), new THREE.Vector3(1, 1, 1)); dash.setMatrixAt(k, m4); }
+    scene.add(dash); }
+  function makeCar(color, truck) {
+    const g = new THREE.Group();
+    const L = truck ? 5.2 : 3.6, W = truck ? 2.2 : 1.8;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(L, truck ? 1.6 : 0.8, W), new THREE.MeshStandardMaterial({ color, metalness: 0.6, roughness: 0.3, emissive: color, emissiveIntensity: 0.35 }));
+    body.position.y = truck ? 1.2 : 0.7; g.add(body);
+    if (!truck) { const cab = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.6, 1.5), new THREE.MeshStandardMaterial({ color: "#0c0b2a", metalness: 0.8, roughness: 0.2 })); cab.position.set(-0.2, 1.35, 0); g.add(cab); }
+    for (const z of [-W / 2 + 0.35, W / 2 - 0.35]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.4), glowMat("#ffffff")); hl.position.set(L / 2, 0.75, z); g.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.2, 0.4), glowMat("#ff2848")); tl.position.set(-L / 2, 0.75, z); g.add(tl);
+    }
+    const under = new THREE.Mesh(new THREE.PlaneGeometry(L + 1, W + 0.6), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    under.rotation.x = -Math.PI / 2; under.position.y = 0.1; g.add(under);
+    g.scale.setScalar(1.5); scene.add(g); return { g, body, under };
+  }
+  const cars = [], cr = rng("cars");
+  for (let k = 0; k < 22; k++) {
+    const lane = k % 2, c = makeCar("#3ad7ff");
+    cars.push({ ...c, lane, r: ROAD_R + (lane ? 2.2 : -2.2), dir: lane ? 1 : -1, a: cr() * Math.PI * 2, sp: 0.6 + cr() * 0.5, bot: k % 5 });
+  }
+  function animateCars(dt) {
+    for (const c of cars) {
+      const st = botMood[c.bot % Math.max(1, botMood.length)] || "idle";
+      const want = BEAM[st];
+      if (c.col !== want) { c.col = want; c.body.material.color.set(want); c.body.material.emissive.set(want); c.under.material.color.set(want); }
+      const boost = st === "win" || st === "lose" ? 1.5 : st === "scan" ? 1.1 : 0.55;
+      c.a += (c.dir * c.sp * activity * boost * 14 * dt) / c.r;
+      const x = PC.x + Math.cos(c.a) * c.r, z = PC.z + Math.sin(c.a) * c.r;
+      c.g.position.set(x, 0, z); c.g.rotation.y = -c.a - (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+    }
+  }
+  // elevated train loop on pillars
+  const TR_R = 88, TR_Y = 20;
+  { const railMat = glowMat("#9fb6ff");
+    for (const dr of [-1, 1]) { const rl = new THREE.Mesh(new THREE.TorusGeometry(TR_R + dr * 0.9, 0.18, 6, 200), railMat); rl.rotation.x = Math.PI / 2; rl.position.set(PC.x, TR_Y, PC.z); scene.add(rl); }
+    const bed = new THREE.Mesh(new THREE.RingGeometry(TR_R - 1.6, TR_R + 1.6, 200), new THREE.MeshStandardMaterial({ color: "#2a2496", side: THREE.DoubleSide, roughness: 0.6 }));
+    bed.rotation.x = -Math.PI / 2; bed.position.set(PC.x, TR_Y - 0.3, PC.z); scene.add(bed);
+    const pil = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.6, 0.8, TR_Y, 8), postMat, 24);
+    for (let k = 0; k < 24; k++) { const a = (k / 24) * Math.PI * 2; m4.makeTranslation(PC.x + Math.cos(a) * TR_R, TR_Y / 2 - 0.3, PC.z + Math.sin(a) * TR_R); pil.setMatrixAt(k, m4); }
+    scene.add(pil); }
+  const trainTex = windowTexture("train", 14, 2, 0.95);
+  const trains = [0, Math.PI].map((a0, ti) => {
+    const color = ti ? "#ff5ca8" : "#4de1ff";
+    const carMat = new THREE.MeshStandardMaterial({ color: "#1d1a6e", metalness: 0.5, roughness: 0.3, emissive: "#ffffff", emissiveMap: trainTex, emissiveIntensity: 1.6 });
+    const stripe = glowMat(color);
+    const cs = [];
+    for (let k = 0; k < 5; k++) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.6, 2.6), [carMat, carMat, new THREE.MeshStandardMaterial({ color: "#2b2799" }), carMat, carMat, carMat]);
+      body.position.y = 1.4; g.add(body);
+      const st = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.25, 2.7), stripe); st.position.y = 0.35; g.add(st);
+      if (k === 0) { const nose = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), glowMat("#ffffff")); nose.position.set(4.3, 1.2, 0); g.add(nose); }
+      scene.add(g); cs.push(g);
+    }
+    return { a: a0, cars: cs, dir: ti ? -1 : 1 };
+  });
+  function animateTrains(dt) {
+    for (const tr of trains) {
+      tr.a += tr.dir * (0.05 + 0.09 * activity) * dt;
+      tr.cars.forEach((g, k) => {
+        const a = tr.a - tr.dir * k * (9 / TR_R);
+        g.position.set(PC.x + Math.cos(a) * TR_R, TR_Y, PC.z + Math.sin(a) * TR_R);
+        g.rotation.y = -a - (tr.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      });
+    }
+  }
+  // distant highway: streams of headlights and taillights around the skyline
+  const HW = (() => {
+    const N = 420, R = 240, geo = new THREE.BufferGeometry(), P = new Float32Array(N * 3), C = new Float32Array(N * 3), A = [];
+    const w = new THREE.Color("#fff3d6"), r = new THREE.Color("#ff3048"), hr = rng("hw");
+    for (let i = 0; i < N; i++) { const out = i % 2; A.push({ a: hr() * Math.PI * 2, r: R + (out ? 3 : -3), d: out ? 1 : -1, s: 0.8 + hr() * 0.6 }); const c = out ? w : r; C.set([c.r, c.g, c.b], i * 3); }
+    geo.setAttribute("position", new THREE.BufferAttribute(P, 3)); geo.setAttribute("color", new THREE.BufferAttribute(C, 3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 2.2, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false }));
+    scene.add(pts);
+    const lane = new THREE.Mesh(new THREE.RingGeometry(R - 6, R + 6, 200), new THREE.MeshStandardMaterial({ color: "#100c40", roughness: 1 }));
+    lane.rotation.x = -Math.PI / 2; lane.position.set(PC.x, -5.9, PC.z); scene.add(lane);
+    return (dt) => { for (let i = 0; i < N; i++) { const o = A[i]; o.a += o.d * o.s * (0.03 + 0.05 * activity) * dt; P.set([PC.x + Math.cos(o.a) * o.r * 1.15, -4.8, PC.z + Math.sin(o.a) * o.r], i * 3); } geo.attributes.position.needsUpdate = true; };
+  })();
+  // money trucks: a win drives from the tower to the Treasury, a loss from the Treasury to the tower
+  const trucks = [];
+  function sendTruck(tw, win) {
+    const c = makeCar(win ? "#ffd84a" : "#ff2d55", true);
+    const from = tw.group.position.clone().setY(0), to = new THREE.Vector3(TRE.x, 0, TRE.z);
+    const d = to.clone().sub(from); const len = d.length(); d.normalize();
+    const a = from.clone().addScaledVector(d, 14), b = to.clone().addScaledVector(d, -27);
+    trucks.push({ ...c, p0: win ? a : b, p1: win ? b : a, t0: clock.getElapsedTime(), dur: 4.5 });
+  }
+  function animateTrucks(t) {
+    for (let i = trucks.length - 1; i >= 0; i--) {
+      const k = trucks[i], e = (t - k.t0) / k.dur;
+      if (e >= 1) { scene.remove(k.g); dispose(k.g); trucks.splice(i, 1); continue; }
+      const s = e < 0.5 ? 2 * e * e : 1 - (-2 * e + 2) ** 2 / 2;
+      k.g.position.lerpVectors(k.p0, k.p1, s);
+      const d = k.p1.clone().sub(k.p0); k.g.rotation.y = Math.atan2(-d.z, d.x);
+      k.g.scale.setScalar(e < 0.08 ? e / 0.08 : e > 0.92 ? (1 - e) / 0.08 : 1);
+    }
+  }
+
+  // ---------- trading rooms (inside each tower) ----------
+  const room = createRoom({ renderer, host: root });
+  function enterRoom(id) { room.open(id); room.resize(root.clientWidth, root.clientHeight); controls.enabled = false; bloom.strength = 0.45; bloom.threshold = 0.92; renderPass.scene = room.scene; renderPass.camera = room.camera; }
+  room.onclose = () => { controls.enabled = true; bloom.strength = 0.6; bloom.threshold = 0.8; renderPass.scene = scene; renderPass.camera = camera; };
+  room.oncard = (id) => focusCard(id);
+
   // live trade ticker along the bottom of the city
   const ticker = document.createElement("div"); ticker.className = "ticker3d"; root.appendChild(ticker);
   let lastEv = "";
@@ -535,24 +655,28 @@ function start() {
     if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
     const r = renderer.domElement.getBoundingClientRect();
     mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    if (room.active) { ray.setFromCamera(mouse, room.camera); room.click(ray); return; }
     ray.setFromCamera(mouse, camera);
     const hits = ray.intersectObjects([chartWall, ...[...towers.values()].map((v) => v.t.group)], true);
     const h = hits.find((x) => x.object.userData.bot || x.object.userData.click);
-    if (h?.object.userData.bot) focusCard(h.object.userData.bot); else h?.object.userData.click?.();
+    if (h?.object.userData.bot) enterRoom(h.object.userData.bot); else h?.object.userData.click?.();
   });
 
   function resize() {
     const w = root.clientWidth, h = root.clientHeight;
     renderer.setSize(w, h, false); composer.setSize(w, h);
     camera.aspect = w / h; camera.updateProjectionMatrix();
+    room.resize(w, h);
   }
   new ResizeObserver(resize).observe(root); resize();
 
   const v = new THREE.Vector3();
   let place = () => {};
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let lastT = 0;
   renderer.setAnimationLoop(() => {
-    const t = clock.getElapsedTime();
+    const t = clock.getElapsedTime(), dt = Math.min(0.1, t - lastT); lastT = t;
+    if (room.active) { room.tick(reduce); composer.render(); return; }
     if (!userMoved && !reduce) {
       // gentle sway around the front view
       const a = Math.sin(t * 0.08) * 0.32, d = Math.hypot(HOME.x, HOME.z);
@@ -563,7 +687,8 @@ function start() {
     orb.scale.setScalar(1 + Math.sin(t * 2) * 0.06);
     for (const p of pulses) { const f = ((t * 0.35 + p.off) % 1); p.s.position.lerpVectors(p.a, p.b, f); }
     animateFx(t);
-    if (!reduce) animateDrones(t);
+    if (!reduce) { animateDrones(t); animateCars(dt); animateTrains(dt); HW(dt); }
+    animateTrucks(t);
     for (const { t: tw } of towers.values()) {
       if (flash.has(tw.id)) continue;
       const pulse = tw.pulse && !reduce ? 0.55 + 0.45 * Math.sin(t * 5) : 1;

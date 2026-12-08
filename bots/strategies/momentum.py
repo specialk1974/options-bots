@@ -20,6 +20,27 @@ class Momentum(Strategy):
         "entry_start": "09:50", "entry_end": "15:00", "skip_lunch": True,
     }
 
+    looking_for = "fresh EMA cross with the trend, VWAP and RSI agreeing"
+
+    def checks(self, ctx: Context, side: str):
+        p = ctx.p
+        bull = side == "bull"
+        f, s = ctx.ema(p["ema_fast"]), ctx.ema(p["ema_slow"])
+        r = ctx.rsi(p["rsi_len"])[-1]
+        c, vw = ctx.closes[-1], ctx.vwap()[-1]
+        enough = len(ctx.closes) >= p["ema_slow"] + 4
+        cross = enough and any((f[-k - 1] <= s[-k - 1]) if bull else (f[-k - 1] >= s[-k - 1]) for k in range(1, 4))
+        lo, hi = (p["rsi_bull_min"], p["rsi_bull_max"]) if bull else (p["rsi_bear_min"], p["rsi_bear_max"])
+        tr = ctx.trend()
+        return [
+            (f"EMA{p['ema_fast']}/{p['ema_slow']} apart, not choppy", ctx.ema_gap(p["ema_fast"], p["ema_slow"]) >= p["min_ema_gap"]),
+            (f"fresh cross {'up' if bull else 'down'} in last 3 bars", cross),
+            (f"price {'above' if bull else 'below'} VWAP {vw:.2f}", c > vw if bull else c < vw),
+            (f"RSI {r:.0f} in {lo}-{hi}", lo <= r <= hi),
+            (f"slow trend {'up' if bull else 'down'}", (tr == (1 if bull else -1)) or not p["need_trend"]),
+            ("outside lunch hour", not ctx.lunch()),
+        ]
+
     def entry(self, ctx: Context):
         p = ctx.p
         if len(ctx.closes) < p["ema_slow"] + 2 or ctx.lunch():
