@@ -441,6 +441,13 @@ function mdToHtml(md) {
   }
   return out.map((o) => typeof o === "string" ? o : `<table>${o.table.map((r, i) => `<tr>${r.map((c) => i ? `<td>${inline(c)}</td>` : `<th>${inline(c)}</th>`).join("")}</tr>`).join("")}</table>`).join("");
 }
+function coverText(r) {
+  const bits = [];
+  if (r.covers === "whole replay" && r.replay) bits.push(r.replay.finished ? `all ${r.replay.days} days` : `day ${r.replay.day} of ${r.replay.days}`);
+  else if (r.covers === "trading day" && r.day) bits.push(r.day);
+  if (r.opened > 1) bits.push(`app opened ${r.opened}×`);
+  return bits.length ? `<div class="muted">${esc(bits.join(" · "))}</div>` : "";
+}
 async function renderSessions() {
   const d = await api("/api/sessions");
   $("sessFolder").textContent = "Saved in: " + d.folder;
@@ -449,8 +456,8 @@ async function renderSessions() {
     const o = r.overall, a = r.account;
     const best = Object.entries(r.by_bot).filter(([, v]) => v.trades).sort((x, y) => y[1].pnl - x[1].pnl)[0];
     const started = new Date(r.started).toLocaleString("en-AU", { timeZone: "Australia/Sydney", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
-    return `<tr data-session="${esc(r.session)}"><td>${started} ${r.session === d.current ? '<span class="live-tag">this session</span>' : ""}</td>
-      <td>${esc(r.mode)}${r.prices === "simulated" ? " (simulated)" : ""}</td><td>v${esc(r.version)}</td><td>${o.trades}</td>
+    return `<tr data-session="${esc(r.session)}"><td>${started} ${r.session === d.current ? '<span class="live-tag">running now</span>' : ""}</td>
+      <td>${esc(r.mode)}${r.prices === "simulated" ? " (simulated)" : ""}${coverText(r)}</td><td>v${esc(r.version)}</td><td>${o.trades}</td>
       <td>${o.win_rate === null ? "–" : o.win_rate + "%"}</td><td class="${cls(o.pnl)}"><b>${money(o.pnl, true)}</b></td>
       <td>${o.profit_factor ?? "–"}</td><td>${money(a.max_drawdown)} (${a.max_drawdown_pct}%)</td>
       <td>${best ? esc(best[0]) + " " + money(best[1].pnl, true) : "–"}</td><td class="muted">view ›</td></tr>`;

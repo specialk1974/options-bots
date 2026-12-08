@@ -1,15 +1,23 @@
 """Session recorder.
 
-Every time the app runs, it records a "session": which mode and version, the strategy
-settings each bot used, every trade it closed, and the account value minute by minute.
-It saves an analysis in HOME/sessions/<start time>_<mode>/:
+A report covers a whole run, not each time the app is opened:
+
+- Replay: one report per replay, from its first day to its last (5 days, or however many
+  you picked). Closing and reopening the app carries on the same report, because the
+  replay itself carries on. A new report starts when the replay starts again from day one
+  (Start over, or switching between simulated and real prices).
+- Live and practice: one report per trading day (New York date), however many times the
+  app is opened that day.
+
+Each report records the mode and version, the strategy settings each bot used, every trade
+it closed, and the account value minute by minute. It is saved in HOME/sessions/<name>/:
 
     summary.md    easy-to-read report
     session.json  every number (send this to Claude when asking for strategy updates)
     trades.csv    one row per trade (opens in Excel)
 
-The files are rewritten every few minutes and when the app closes, so nothing is lost
-if it crashes.
+The files are rewritten every minute and when the app closes, so nothing is lost if it
+crashes.
 """
 from __future__ import annotations
 
@@ -25,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .paths import HOME
+from .util import ET
 from .version import VERSION
 
 log = logging.getLogger("sessions")
@@ -90,20 +99,96 @@ def max_drawdown(curve: list[float]) -> tuple[float, float]:
     return round(dd, 2), round(ddp, 2)
 
 
+RUN_KEY = "report_run"   # saved in the mode's database, so a run survives the app closing
+
+
 class SessionRecorder:
     def __init__(self, engine, mode: str, notice: str = ""):
         self.engine = engine
         self.mode = mode
         self.notice = notice
-        self.started = datetime.now().astimezone()
-        self.start_trade_id = max((t["id"] for t in engine.store.trades(1)), default=0)
-        self.start_equity_row = engine.store.equity_rowid()
-        self.start_equity = engine.equity()
+        self.launched = datetime.now().astimezone()
         sim = getattr(engine.data, "simulated", False)
         self.label = {"live": "live", "replay": "replay-sim" if sim else "replay", "demo": "practice"}.get(mode, mode)
-        self.dir = ROOT / f"{self.started:%Y-%m-%d_%H%M%S}_{self.label}"
         self.lock = threading.Lock()
         self.ended = None
+        self.is_replay = bool(getattr(engine.data, "is_replay", False))
+        prev = engine.store.get(RUN_KEY)
+        if prev and self._same_run(prev):
+            self.run = prev
+        elif prev is None and self.is_replay and getattr(engine.data, "resumed", False):
+            # First start after updating, part-way through a replay: cover the replay from its start.
+            self.run = self._new_run(from_start=True)
+        else:
+            self.run = self._new_run()
+        self.run["launches"].append({"opened": self.launched.isoformat(timespec="seconds"), "closed": None,
+                                     "version": VERSION, "notice": notice})
+        self._remember()
+
+    # ---- which run are we in? -------------------------------------------
+    def _day_key(self) -> str:
+        if self.is_replay:
+            return ""
+        try:
+            return self.engine.data.now().astimezone(ET).date().isoformat()
+        except Exception:
+            return datetime.now(ET).date().isoformat()
+
+    def _same_run(self, prev: dict) -> bool:
+        if prev.get("mode") != self.mode or prev.get("label") != self.label:
+            return False
+        if self.is_replay:
+            # Same replay carrying on (Start over wipes the database, and switching between
+            # simulated and real prices changes the label, so both start a new report).
+            return True
+        return prev.get("day") == self._day_key()
+
+    def _new_run(self, from_start: bool = False) -> dict:
+        e = self.engine
+        started = self.launched
+        if from_start:
+            start_trade_id, start_row, start_equity = 0, 0, e.starting_balance()
+        else:
+            start_trade_id = max((t["id"] for t in e.store.trades(1)), default=0)
+            start_row, start_equity = e.store.equity_rowid(), e.equity()
+        day = self._day_key()
+        folder = f"{day}_{self.label}" if day else f"{started:%Y-%m-%d_%H%M%S}_{self.label}"
+        return {"mode": self.mode, "label": self.label, "day": day, "folder": folder,
+                "started": started.isoformat(timespec="seconds"), "start_trade_id": start_trade_id,
+                "start_equity_row": start_row, "start_equity": round(start_equity, 2), "launches": []}
+
+    def _remember(self):
+        try:
+            self.engine.store.set(RUN_KEY, self.run)
+        except Exception as ex:
+            log.warning("couldn't remember report run: %s", ex)
+
+    def _roll_day_if_needed(self):
+        """Live and practice: if the app stays open past midnight New York time, start the next day's report."""
+        if self.is_replay or self.ended or self.run.get("day") == self._day_key():
+            return
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        self.run["launches"][-1]["closed"] = now
+        self._write(final=True)
+        self.run = self._new_run()
+        self.run["launches"].append({"opened": now, "closed": None, "version": VERSION, "notice": self.notice})
+        self._remember()
+
+    @property
+    def dir(self) -> Path:
+        return ROOT / self.run["folder"]
+
+    @property
+    def start_trade_id(self) -> int:
+        return self.run["start_trade_id"]
+
+    @property
+    def start_equity_row(self) -> int:
+        return self.run["start_equity_row"]
+
+    @property
+    def start_equity(self) -> float:
+        return self.run["start_equity"]
 
     def trades(self) -> list[dict]:
         return sorted((t for t in self.engine.store.trades() if t["id"] > self.start_trade_id), key=lambda t: t["id"])
@@ -128,13 +213,19 @@ class SessionRecorder:
         end_equity = e.equity()
         market_times = [t["opened_at"] for t in trades] + [t["closed_at"] for t in trades]
         data = e.data
+        launches = self.run["launches"]
         return {
             "session": self.dir.name,
             "app_version": VERSION,
             "mode": self.mode,
             "prices": ("simulated" if getattr(data, "simulated", False) or self.mode == "demo" else "real"),
             "notice": self.notice,
-            "started": self.started.isoformat(timespec="seconds"),
+            "run": {"covers": "whole replay" if self.is_replay else "trading day",
+                    "day": self.run.get("day") or None,
+                    "times_app_opened": len(launches),
+                    "versions": sorted({x["version"] for x in launches}),
+                    "app_opened": launches},
+            "started": self.run["started"],
             "ended": (self.ended or datetime.now().astimezone()).isoformat(timespec="seconds"),
             "still_running": self.ended is None,
             "market_time_covered": {"from": min(market_times) if market_times else None,
@@ -169,11 +260,22 @@ class SessionRecorder:
         o, a = r["overall"], r["account"]
         money = lambda v: ("-" if v < 0 else "+") + f"${abs(v):,.2f}" if isinstance(v, (int, float)) else str(v)
         pct = lambda v: "–" if v is None else f"{v}%"
+        run = r.get("run") or {}
+        rp = r.get("replay")
+        title = ("Replay report" if run.get("covers") == "whole replay"
+                 else f"Trading day report: {run['day']}" if run.get("day") else "Session report")
         lines = [
-            f"# Session report: {r['session']}",
+            f"# {title} ({r['session']})",
             "",
-            f"- **Mode:** {r['mode']} ({r['prices']} prices), app v{r['app_version']}",
+            f"- **Mode:** {r['mode']} ({r['prices']} prices), app v{', v'.join(run.get('versions') or [r['app_version']])}",
+        ]
+        if rp:
+            lines.append(f"- **Replay:** " + (f"finished, all {rp['days']} days played" if rp["finished"]
+                                                 else f"day {rp['day']} of {rp['days']} ({rp['date']})"))
+        lines += [
             f"- **Ran:** {r['started']} to {r['ended']}" + (" (still running)" if r["still_running"] else ""),
+            f"- **App opened:** {run.get('times_app_opened', 1)} time(s) during this "
+            + ("replay" if run.get("covers") == "whole replay" else "day") + ", all counted together",
             f"- **Market time covered:** {r['market_time_covered']['from'] or '–'} to {r['market_time_covered']['to'] or '–'}",
         ]
         if r["notice"]:
@@ -215,26 +317,35 @@ class SessionRecorder:
         lines += ["", "_Full numbers, settings and every trade are in session.json and trades.csv in this folder._", ""]
         return "\n".join(lines)
 
+    def _write(self, final: bool = False) -> dict:
+        with self.engine.lock:
+            r = self.report()
+        if final:
+            r["still_running"] = False
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "session.json").write_text(json.dumps(r, indent=2, default=str))
+        (self.dir / "summary.md").write_text(self.summary_md(r), encoding="utf-8")
+        cols = ["id", "bot", "symbol", "strategy", "kind", "direction", "description", "qty", "entry_price", "exit_price",
+                "pnl", "opened_at", "closed_at", "hold_minutes", "exit_kind", "exit_reason", "entry_reason"]
+        with open(self.dir / "trades.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(r["trades"])
+        return r
+
     def save(self) -> dict:
         with self.lock:
-            with self.engine.lock:
-                r = self.report()
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / "session.json").write_text(json.dumps(r, indent=2, default=str))
-            (self.dir / "summary.md").write_text(self.summary_md(r), encoding="utf-8")
-            cols = ["id", "bot", "symbol", "strategy", "kind", "direction", "description", "qty", "entry_price", "exit_price",
-                    "pnl", "opened_at", "closed_at", "hold_minutes", "exit_kind", "exit_reason", "entry_reason"]
-            with open(self.dir / "trades.csv", "w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
-                w.writeheader()
-                w.writerows(r["trades"])
-            return r
+            self._roll_day_if_needed()
+            return self._write()
 
     def finish(self):
         if self.ended is None:
             self.ended = datetime.now().astimezone()
+            self.run["launches"][-1]["closed"] = self.ended.isoformat(timespec="seconds")
+            self._remember()
             try:
-                self.save()
+                with self.lock:
+                    self._write()
                 log.info("session saved to %s", self.dir)
             except Exception as e:
                 log.error("could not save session: %s", e)
@@ -251,7 +362,9 @@ def list_sessions(limit: int = 50) -> list[dict]:
     out = []
     if not ROOT.exists():
         return out
-    for d in sorted(ROOT.iterdir(), reverse=True)[:limit]:
+    for d in sorted(ROOT.iterdir(), reverse=True):
+        if len(out) >= limit:
+            break
         f = d / "session.json"
         if not f.exists():
             continue
@@ -259,7 +372,12 @@ def list_sessions(limit: int = 50) -> list[dict]:
             r = json.loads(f.read_text())
         except Exception:
             continue
+        if "run" not in r and not (r.get("overall") or {}).get("trades"):
+            continue  # old one-per-app-start report with no trades in it (still on disk, just not listed)
+        run = r.get("run") or {}
         out.append({"session": r["session"], "mode": r["mode"], "prices": r["prices"], "version": r["app_version"],
+                    "covers": run.get("covers"), "day": run.get("day"), "opened": run.get("times_app_opened"),
+                    "replay": r.get("replay"),
                     "started": r["started"], "ended": r["ended"], "running": r.get("still_running"),
                     "account": r["account"], "overall": r["overall"],
                     "by_bot": {k: {"win_rate": v["win_rate"], "pnl": v["pnl"], "trades": v["trades"]} for k, v in r["by_bot"].items()}})
