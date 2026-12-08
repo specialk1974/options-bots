@@ -29,6 +29,7 @@ from bots.data import AlpacaData, DemoData, ReplayData, simulated_history
 from bots.market_hours import MarketClock
 from bots.sessions import SessionRecorder
 from bots.engine import Engine
+from bots.lab import Lab
 from bots.paths import FROZEN, HOME, RES
 from bots.risk import RiskManager
 from bots.store import Store
@@ -250,7 +251,7 @@ def main():
     import uvicorn
     from dashboard.app import create_app
 
-    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart, ALERTS), host=host, port=port,
+    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart, ALERTS, Lab(cfg, engine, keys)), host=host, port=port,
                                            log_level="warning", log_config=None))
     web = threading.Thread(target=server.run, daemon=True, name="web")
     web.start()

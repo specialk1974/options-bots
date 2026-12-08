@@ -73,6 +73,24 @@ class Context:
         return self.p.get("skip_lunch", False) and parse_hhmm("11:30") <= t < parse_hhmm("13:00")
 
 
+# Settings every strategy understands. Both features start OFF, so nothing changes until you turn
+# them on (in config.yaml, or by applying a setup from the Backtest Lab).
+COMMON_DEFAULTS = {
+    # Trailing stop. Once a trade is up trail_after_pct, it closes if it gives back trail_giveback_pct
+    # from its best point (e.g. peaks at +40%, closes at +28% with a 0.12 give-back). While trailing
+    # is on there is no fixed profit target, so a winner can keep running. None = off.
+    "trail_after_pct": None,
+    "trail_giveback_pct": 0.12,
+    # Trade size. "fixed" = the strategy's own size_pct / risk_pct of the bot's money.
+    # "risk" = size each trade so that hitting the stop loss costs about risk_per_trade_pct of the bot's
+    # money, and trade smaller (x shrink_factor) after shrink_after_losses losses in a row.
+    "sizing": "fixed",
+    "risk_per_trade_pct": 0.03,
+    "shrink_after_losses": 2,
+    "shrink_factor": 0.5,
+}
+
+
 class Strategy:
     name = "base"
     label = "Base"
@@ -105,7 +123,7 @@ class Strategy:
         ready = round(100 * sum(c["ok"] for c in checks) / len(checks)) if checks else 0
         return {"looking_for": self.looking_for, "side": side, "checks": checks, "ready": ready}
 
-    # --- shared exits: profit target, stop loss, max hold time ---
+    # --- shared exits: trailing stop, profit target, stop loss, max hold time ---
     def exit(self, ctx: Context, pos: Position) -> Optional[str]:
         p = ctx.p
         r = pos.return_pct
@@ -114,7 +132,19 @@ class Strategy:
         la = p.get("lock_after_pct")
         if la and best >= la and r <= p.get("lock_at_pct", 0.02):
             return f"locked in profit (peaked +{best:.0%})"
-        if pos.kind == "long_option":
+        ta = p.get("trail_after_pct")
+        trailing = bool(ta) and ta > 0
+        if trailing and best >= ta and r <= best - p.get("trail_giveback_pct", 0.12):
+            return f"trailing stop +{r:.0%} (peaked +{best:.0%})"
+        if trailing and pos.kind == "long_option":
+            if r <= -p["stop_loss_pct"]:
+                return f"stop loss {r:.0%}"
+        elif trailing:
+            if r >= 0.97:   # a spread can't make more than its credit: take it once almost all is kept
+                return f"kept {r:.0%} of credit"
+            if r <= -p["stop_loss_pct"]:
+                return f"spread stop ({r:.0%} of credit)"
+        elif pos.kind == "long_option":
             if r >= p["take_profit_pct"]:
                 return f"profit target +{r:.0%}"
             if r <= -p["stop_loss_pct"]:

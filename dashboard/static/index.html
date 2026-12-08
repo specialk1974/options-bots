@@ -26,9 +26,10 @@
   </div>
 </header>
 
-<section class="city" id="city"></section>
-<div class="citylegend">Each tower is a bot. Taller = more money made all-time · beam: <i class="lg g"></i>winning trade <i class="lg p"></i>losing trade <i class="lg b"></i>scanning <i class="lg a"></i>paused/stopped · the gold dome is your whole account · cars and trains speed up while bots are working, a gold truck carries each win to the Treasury · click a tower to step inside and watch that bot trade · click the chart to switch ticker</div>
-<main>
+<nav class="tabs" id="tabs"><button class="tab on" data-tab="dash">Dashboard</button><button class="tab" data-tab="lab">🧪 Backtest Lab</button></nav>
+<section class="city dashview" id="city"></section>
+<div class="citylegend dashview">Each tower is a bot. Taller = more money made all-time · beam: <i class="lg g"></i>winning trade <i class="lg p"></i>losing trade <i class="lg b"></i>scanning <i class="lg a"></i>paused/stopped · the gold dome is your whole account · cars and trains speed up while bots are working, a gold truck carries each win to the Treasury · click a tower to step inside and watch that bot trade · click the chart to switch ticker</div>
+<main class="dashview">
   <section class="kpis">
     <div class="kpi hero"><div class="lbl">Account value</div><div class="val" id="equity">–</div><div class="hint" id="startBal"></div></div>
     <div class="kpi"><div class="lbl">Today</div><div class="val" id="dayPnl">–</div></div>
@@ -50,8 +51,8 @@
       <div id="chart" class="chart"></div>
     </div>
     <div class="panel">
-      <div class="phead"><h2>Strategy scoreboard</h2><span class="muted">use this to decide which strategy each QQQ bot runs</span></div>
-      <table class="tbl" id="board"><thead><tr><th>Strategy</th><th>Ticker</th><th>Trades</th><th>Win rate</th><th>Avg win</th><th>Avg loss</th><th>P&amp;L</th></tr></thead><tbody></tbody></table>
+      <div class="phead"><h2>Strategy scoreboard</h2><span class="muted">ranked on profit and win rate together · auto-switch picks from this</span></div>
+      <div class="scroll"><table class="tbl" id="board"><thead><tr><th>#</th><th>Strategy</th><th>Ticker</th><th>Trades</th><th>Win rate</th><th title="Money won divided by money lost. Above 1 makes money">Profit factor</th><th>Avg win</th><th>Avg loss</th><th>P&amp;L</th><th title="Out of 100: profit factor 50 pts, win rate 30 pts, average win vs average loss 20 pts">Score</th></tr></thead><tbody></tbody></table></div>
     </div>
   </section>
 
@@ -177,10 +178,44 @@
     </div>
   </section>
 </main>
+<main id="labview" class="labview" hidden>
+  <section class="panel">
+    <div class="phead"><h2>Backtest Lab</h2><span class="muted">test settings on months of past prices before using them live · runs on its own practice account, never touches your paper account</span></div>
+    <div class="labbar">
+      <label>Bot <select id="labBot"></select></label>
+      <label>Test on the last <select id="labDays"><option value="20">1 month</option><option value="60" selected>3 months</option><option value="125">6 months</option><option value="250">12 months</option></select></label>
+      <label class="sw"><input type="checkbox" id="labCompare" checked><span></span> Compare with setup B</label>
+      <button class="btn go" id="labRun">Run backtest</button>
+      <button class="btn" id="labStop" hidden>Stop</button>
+    </div>
+    <div class="labprog" id="labProg" hidden><div class="updbar"><i id="labBar"></i></div><div class="muted" id="labMsg"></div></div>
+  </section>
+  <section class="setups">
+    <div class="panel setup" id="setupA"></div>
+    <div class="panel setup" id="setupB"></div>
+  </section>
+  <section class="panel" id="labResults" hidden>
+    <div class="phead"><h2>Results</h2><span class="muted" id="labSource"></span></div>
+    <div class="labres">
+      <table class="tbl cmp" id="labTable"></table>
+      <div><div class="muted">Account value, day by day</div><div class="chart" id="labChart"></div></div>
+    </div>
+    <div class="actions" id="labApply" style="margin-top:12px"></div>
+    <details class="small" style="margin-top:10px"><summary>Trades in this backtest</summary><div class="scroll"><table class="tbl" id="labTrades"></table></div></details>
+  </section>
+  <section class="panel small muted">
+    <b>How to read this.</b> The bot's real strategy, exits and sizing run minute by minute over past trading days.
+    Stock prices are real (from Alpaca) once your keys are in App settings, otherwise simulated.
+    Option prices are worked out from the stock price with a standard pricing model, because the free data plan keeps no history of option quotes,
+    so use the results to compare settings rather than as a promise of profit.
+    The <b>score</b> (out of 100) weighs profit factor (50 pts), win rate (30 pts) and average win vs average loss (20 pts).
+  </section>
+</main>
 <div id="toast" class="toast" hidden></div>
 <div id="alertBanner" class="alertbanner" hidden></div>
 <script type="importmap">{"imports":{"three":"/static/vendor/three.module.min.js"}}</script>
 <script type="module" src="/static/city3d.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/lab.js"></script>
 </body>
 </html>

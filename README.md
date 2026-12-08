@@ -77,15 +77,17 @@ or **Back to city** to leave.
 
 Use the dropdown on the bot's card, or change `strategy:` in `config.yaml`. A trade
 that's already open finishes under the rules it was opened with. The **Strategy
-scoreboard** shows win rate and P&L per strategy and ticker, so you can compare.
+scoreboard** shows win rate, profit factor, P&L and score per strategy and ticker, so you can compare.
 
 ## Auto-switch (bots move to the best strategy by themselves)
 
 On by default. Every time a bot closes a trade, the app looks at that bot's last 20
 trades on its current strategy. If the win rate is under 45% or the profit factor
 (money won / money lost) is under 1.0, the strategy is underperforming, and the bot
-switches to the strategy that's making the most per trade on the same ticker (scored on
-the last 30 trades any bot made with it there, needing at least 10). It keeps trading,
+switches to the best-ranked strategy on the same ticker (scored on the last 30 trades any
+bot made with it there, needing at least 10). Strategies are ranked by a score that weighs
+profit and win rate together (see **Ranking** below), and the new one must also make at
+least as much per trade as the current one. It keeps trading,
 it doesn't pause. If no other strategy has a track record on that ticker yet, it tries
 an untested one so it can learn. If every other strategy is doing worse, it stays put
 and is checked again 20 trades later.
@@ -122,6 +124,51 @@ All numbers are in `config.yaml` under `strategy_defaults`.
 Turn them on in `config.yaml` (`risk:`) or with the toggles at the bottom of the
 dashboard.
 
+## Ranking (profit and win rate together)
+
+Every bot and every strategy gets a score out of 100:
+
+- **Profit factor** (money won / money lost): 50 points, full marks at 2.5 or more
+- **Win rate**: 30 points
+- **Average win vs average loss**: 20 points, full marks when the average win is twice the average loss
+
+So a strategy that wins 70% of the time but still loses money scores low, and so does one
+that makes money from a few lucky trades. Each bot card shows its rank (e.g. "#2 of 5 ·
+score 61/100"), the Strategy scoreboard is sorted by score, and auto-switch uses it.
+
+## Trailing stops and risk-based sizing (off until you turn them on)
+
+- **Trailing stop**: once a trade is up a set amount (e.g. +15%), it closes if it gives
+  back a set amount from its best point (e.g. 8%). There's no fixed profit target while
+  it's on, so winners can keep running. The stop loss still applies.
+- **Size by risk**: each trade is sized so that hitting its stop loss costs about a set %
+  of the bot's money (3% by default), and after 2 losses in a row trades are cut to half
+  size (never below 1 contract) until a winner comes along.
+
+Turn them on per bot from the Backtest Lab (Apply), or in `config.yaml` (see the comments
+above `strategy_defaults`).
+
+## Backtest Lab
+
+The **🧪 Backtest Lab** tab at the top tests settings on past prices before you use them:
+
+1. Pick a bot and how far back to test (1, 3, 6 or 12 months).
+2. Setup A starts as the bot's current settings. Setup B starts the same with the trailing
+   stop and risk sizing turned on. Change anything: strategy, profit target, stop loss,
+   time limit, trades a day, trailing stop, trade size.
+3. Click **Run backtest**. Both setups trade the same days, minute by minute, with the
+   bot's real strategy code, on their own practice account (your paper account isn't touched).
+4. Compare score, profit, win rate, profit factor, average win and loss, biggest drop,
+   green and red days, and a day-by-day chart. Better numbers are green.
+5. Click **Apply setup B to …** (click twice to confirm) to use it from the bot's next
+   trade, or **Put … back on its usual settings** to undo.
+
+Stock prices are real minute bars from Alpaca once your keys are saved in App settings
+(downloaded once, then kept in `data/history` so later runs are quick); without keys it
+uses simulated prices and says so. Option prices are worked out from the stock price with
+a standard pricing model (the free data plan keeps no history of option quotes), so use
+the lab to compare settings, not as a promise of profit.
+
 ## Other commands
 
 - `python run.py --reset`  wipe the trade history for the current mode and start over
@@ -135,6 +182,10 @@ config.yaml            all settings
 bots/engine.py         the coordinator that runs the 5 bots
 bots/strategies/       momentum.py, scalp_0dte.py, credit_spread.py
 bots/risk.py           kill switch + daily loss cap
+bots/autoswitch.py     ranking score and auto-switch rules
+bots/sizing.py         fixed or risk-based trade size
+bots/backtest.py       runs one bot over past days (Backtest Lab)
+bots/lab.py            price history download/cache and lab runs
 bots/broker.py         paper fills (and optional Alpaca paper orders)
 bots/data.py           demo data and Alpaca market data
 dashboard/             the web dashboard
