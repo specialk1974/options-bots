@@ -226,3 +226,5 @@ a.btn{text-decoration:none;display:inline-block}
 .setups.three{grid-template-columns:1fr 1fr 1fr}
 .setups.three .setup .grid{grid-template-columns:1fr}
 @media(max-width:900px){.setups,.labres{grid-template-columns:1fr}}
+.roomhud .rh-views{position:absolute;left:12px;bottom:10px;display:flex;gap:6px}
+.roomhud .rh-views .btn{font-size:12px;padding:4px 10px}
