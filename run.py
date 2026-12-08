@@ -23,6 +23,7 @@ import webbrowser
 import yaml
 
 from bots import settings as app_settings
+from bots.alerts import Alerts
 from bots.broker import AlpacaPaperBroker, SimBroker
 from bots.data import AlpacaData, DemoData, ReplayData, simulated_history
 from bots.market_hours import MarketClock
@@ -126,18 +127,21 @@ def fresh_env() -> dict:
 
 
 SESSION = None
+ALERTS = None
 
 
-def finish_session():
+def finish_session(reason: str = "closed"):
     if SESSION:
         SESSION.finish()
+    if ALERTS:
+        ALERTS.stopping(reason)
 
 
 def restart(exit_only: bool = False, exe: str | None = None):
     """Start a fresh copy of the app (unless exit_only) and quit this one.
     exe: start a different copy of the app instead (used after moving it to the Desktop)."""
     logging.getLogger("app").info("restarting")
-    finish_session()
+    finish_session("update" if exit_only else "restart")
     if not exit_only:
         cmd = [exe] if exe else ([sys.executable] if FROZEN else [sys.executable, str(RES / "run.py")])
         threading.Timer(1.0, lambda: subprocess.Popen(cmd, env=fresh_env())).start()
@@ -223,7 +227,15 @@ def main():
     except Exception as e:
         logging.getLogger("app").warning("couldn't create session report: %s", e)
 
+    global ALERTS
+    ALERTS = Alerts(engine, mode)
+    engine.alerts = ALERTS
+    ALERTS.install_crash_hooks()
+    ALERTS.started(notice)
+
     stop = threading.Event()
+    threading.Thread(target=ALERTS.worker, args=(stop,), daemon=True, name="alerts").start()
+    threading.Thread(target=ALERTS.loop, args=(stop,), daemon=True, name="alert-checks").start()
     threading.Thread(target=engine.run, args=(stop,), daemon=True, name="engine").start()
 
     def safe_to_restart() -> bool:
@@ -238,7 +250,7 @@ def main():
     import uvicorn
     from dashboard.app import create_app
 
-    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart), host=host, port=port,
+    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart, ALERTS), host=host, port=port,
                                            log_level="warning", log_config=None))
     web = threading.Thread(target=server.run, daemon=True, name="web")
     web.start()

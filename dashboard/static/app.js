@@ -252,7 +252,33 @@ async function loadSettings() {
   $("setSecret").placeholder = st.alpaca_secret_key || "paste secret";
   $("setGh").placeholder = st.github_token || "GitHub token";
   $("setAuto").checked = st.auto_update !== false;
+  $("alHook").placeholder = st.discord_webhook || "https://discord.com/api/webhooks/…";
+  for (const [id, k] of AL_KEYS) $(id).checked = !!st[k];
+  renderAlerts(st);
 }
+const AL_KEYS = [["alOn", "alerts_enabled"], ["alTrades", "alert_trades"], ["alOpens", "alert_opens"], ["alMarket", "alert_market"],
+  ["alWarn", "alert_warnings"], ["alApp", "alert_app"], ["alReplay", "alert_replay"]];
+async function renderAlerts(st) {
+  let info = {};
+  try { info = await api("/api/alerts"); } catch (e) {}
+  const set = !!(st.discord_webhook || info.configured);
+  const [lbl, cls] = !set ? ["Not set up", "idle"] : !st.alerts_enabled ? ["Off", "idle"] : info.last_error ? ["Problem", "bad"] : ["On", "ok"];
+  $("alState").textContent = lbl; $("alState").className = "updstate " + cls;
+  $("alMeta").textContent = info.last_error ? info.last_error : info.last_sent ? `Last alert sent ${info.last_sent}` : (set ? "" : "No webhook saved yet.");
+  if (!set) $("alHelp").open = true;
+}
+$("alSave").addEventListener("click", async () => {
+  const body = { discord_webhook: $("alHook").value };
+  for (const [id, k] of AL_KEYS) body[k] = $(id).checked;
+  try { await api("/api/settings", body); $("alHook").value = ""; toast("Alert settings saved"); loadSettings(); }
+  catch (err) { toast(err.message); }
+});
+$("alTest").addEventListener("click", async () => {
+  $("alTest").disabled = true;
+  try { await api("/api/alerts/test", { webhook: $("alHook").value }); toast("Test message sent. Check Discord."); }
+  catch (err) { toast(err.message); }
+  $("alTest").disabled = false;
+});
 $("saveSettings").addEventListener("click", async () => {
   try {
     await api("/api/settings", { mode: $("setMode").value, replay_speed: +$("setSpeed").value, replay_days: +$("setDays").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value,

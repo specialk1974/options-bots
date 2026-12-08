@@ -145,6 +145,35 @@
           </ol>
         </details>
       </div>
+      <div class="subbox" id="alertBox">
+        <div class="subhead"><b>Phone alerts (Discord)</b> <span class="updstate" id="alState">…</span></div>
+        <p class="muted small">Get a Discord message on your phone when a trade closes, when the US market opens and closes, and if the app stops or crashes.</p>
+        <label class="small">Discord webhook link <input type="password" id="alHook" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" style="width:100%"></label>
+        <div class="algrid small">
+          <label class="sw"><input type="checkbox" id="alOn"><span></span> Alerts on</label>
+          <label class="sw"><input type="checkbox" id="alTrades"><span></span> Trade closed</label>
+          <label class="sw"><input type="checkbox" id="alOpens"><span></span> Trade opened</label>
+          <label class="sw"><input type="checkbox" id="alMarket"><span></span> Market open / close + daily summary</label>
+          <label class="sw"><input type="checkbox" id="alWarn"><span></span> Warnings (loss cap, kill switch…)</label>
+          <label class="sw"><input type="checkbox" id="alApp"><span></span> App started, closed, crashed or asleep</label>
+          <label class="sw"><input type="checkbox" id="alReplay"><span></span> Trade alerts in Replay mode too</label>
+        </div>
+        <div class="row">
+          <button class="btn go" id="alSave">Save alerts</button>
+          <button class="btn" id="alTest">Send test message</button>
+        </div>
+        <div class="muted small" id="alMeta"></div>
+        <details id="alHelp" class="small"><summary>How to get a Discord webhook link</summary>
+          <ol>
+            <li>Install Discord on your phone and PC and sign in (it's free). Turn on notifications for Discord on your phone.</li>
+            <li>On the PC, click the <b>+</b> on the left &gt; <b>Create My Own</b> &gt; <b>For me and my friends</b>, name it e.g. <i>Options Bots</i>.</li>
+            <li>Hover the <b>#general</b> channel, click the gear (<b>Edit Channel</b>) &gt; <b>Integrations</b> &gt; <b>Webhooks</b> &gt; <b>New Webhook</b>.</li>
+            <li>Click the new webhook, then <b>Copy Webhook URL</b>.</li>
+            <li>Paste it above, click <b>Save alerts</b>, then <b>Send test message</b>. Your phone should buzz within a few seconds.</li>
+          </ol>
+          <p class="muted">Keep the link private: anyone with it can post in that channel. If it leaks, delete the webhook in Discord and make a new one.</p>
+        </details>
+      </div>
     </div>
   </section>
 </main>
