@@ -222,7 +222,9 @@ a.btn{text-decoration:none;display:inline-block}
 .labres{display:grid;grid-template-columns:1fr 1.1fr;gap:18px}
 .cmp td:not(:first-child),.cmp th:not(:first-child){text-align:right}
 .cmp td.win{color:var(--good);font-weight:700}
-.lgA{color:#5b8cff}.lgB{color:#f59e0b}
+.lgA{color:#5b8cff}.lgB{color:#f59e0b}.lgC{color:#2dd4bf}
+.setups.three{grid-template-columns:1fr 1fr 1fr}
+.setups.three .setup .grid{grid-template-columns:1fr}
 @media(max-width:900px){.setups,.labres{grid-template-columns:1fr}}
 .roomhud .rh-views{position:absolute;left:12px;bottom:10px;display:flex;gap:6px}
 .roomhud .rh-views .btn{font-size:12px;padding:4px 10px}

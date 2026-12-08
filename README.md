@@ -160,9 +160,10 @@ The **🧪 Backtest Lab** tab at the top tests settings on past prices before yo
 
 1. Pick a bot and how far back to test (1, 3, 6 or 12 months).
 2. Setup A starts as the bot's current settings. Setup B starts the same with the trailing
-   stop and risk sizing turned on. Change anything: strategy, profit target, stop loss,
+   stop and risk sizing turned on. Tick **Add setup C** for a third one (it starts with only
+   the trailing stop on, so you can see what each feature does on its own). Change anything: strategy, profit target, stop loss,
    time limit, trades a day, trailing stop, trade size.
-3. Click **Run backtest**. Both setups trade the same days, minute by minute, with the
+3. Click **Run backtest**. All setups trade the same days, minute by minute, with the
    bot's real strategy code, on their own practice account (your paper account isn't touched).
 4. Compare score, profit, win rate, profit factor, average win and loss, biggest drop,
    green and red days, and a day-by-day chart. Better numbers are green.
