@@ -70,6 +70,12 @@ a gold truck drives each win from the bot's tower to the Treasury (a red one for
 - **The robot** types while scanning, leans in during a trade, celebrates a win, slumps
   after a loss and naps when the market is closed.
 
+The room itself is decorated and shows how the bot is doing: a trophy shelf with a gold cup
+for each win and gold bars for every $100 of all-time profit, an LED ticker of every bot's
+P&L above the window, a market-wall TV with all the tickers, a server rack that blinks while
+it works, a hologram of its ticker on the desk, and neon art, a poster and a rug in its own
+colour. Use **Desk**, **Trophy shelf** and **Lounge** at the bottom left to look around.
+
 Click a screen to read it up close, use the arrows to visit the next bot, and press Esc
 or **Back to city** to leave.
 

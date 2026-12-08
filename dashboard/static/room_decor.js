@@ -39,7 +39,7 @@ export function decorate(scene, { glow, legMat }) {
   shade.rotation.x = Math.PI;
 
   // ---------- right wall with the market-wall TV ----------
-  add(new THREE.BoxGeometry(0.12, 3.9, 7), std("#1d1672", { roughness: 0.9 }), 3.75, 1.95, 1.2);
+  add(new THREE.BoxGeometry(0.12, 3.9, 7), std("#2a2196", { roughness: 0.85 }), 3.75, 1.95, 1.2);
   const tv = canvasTex(1024, 576);
   add(new THREE.BoxGeometry(0.05, 1.06, 1.84), std("#08071c", { metalness: 0.7 }), 3.67, 1.95, 0.6);
   const tvMesh = add(new THREE.PlaneGeometry(1.76, 0.99), new THREE.MeshBasicMaterial({ map: tv.t, color: new THREE.Color(0.86, 0.86, 0.86), toneMapped: false }), 3.64, 1.95, 0.6, 0, -Math.PI / 2);
