@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 STATIC = Path(__file__).parent / "static"
 
 
-def create_app(engine, updater=None, restart=None) -> FastAPI:
+def create_app(engine, updater=None, restart=None, alerts=None) -> FastAPI:
     from bots import settings as app_settings
     from bots.version import VERSION
 
@@ -44,7 +44,28 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
                  if not (isinstance(v, str) and (v == "" or v.startswith("\u2022")))}
         if clean.get("mode") not in (None, "demo", "live", "replay"):
             raise HTTPException(400, "mode must be live, replay or demo")
+        if "discord_webhook" in clean:
+            from bots.alerts import valid_webhook
+            if not valid_webhook(clean["discord_webhook"]):
+                raise HTTPException(400, "That doesn't look like a Discord webhook link. It should start with https://discord.com/api/webhooks/")
         app_settings.save(clean)
+        return {"ok": True}
+
+    @app.get("/api/alerts")
+    def alerts_info():
+        return alerts.info() if alerts else {"configured": False}
+
+    @app.post("/api/alerts/test")
+    def alerts_test(body: dict = Body(default={})):
+        if not alerts:
+            raise HTTPException(400, "Alerts aren't available in this copy")
+        url = body.get("webhook", "")
+        if isinstance(url, str) and url.startswith("\u2022"):
+            url = ""
+        try:
+            alerts.test(url)
+        except Exception as e:
+            raise HTTPException(400, str(e))
         return {"ok": True}
 
     @app.get("/api/sessions")
@@ -178,6 +199,18 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
         engine.save_risk()
         engine.note(None, "Kill switch reset. Bots may trade again.")
         return {"ok": True}
+
+    @app.post("/api/autoswitch")
+    def autoswitch(body: dict = Body(...)):
+        try:
+            engine.update_auto_switch(body)
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, f"bad value: {e}")
+        return {"ok": True, "settings": engine.auto.to_dict()}
+
+    @app.get("/api/autoswitch/log")
+    def autoswitch_log():
+        return engine.store.get("auto_switch_log", []) or []
 
     @app.post("/api/risk")
     def risk(body: dict = Body(...)):

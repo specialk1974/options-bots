@@ -16,7 +16,7 @@ async function api(path, body) {
 }
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), 3000); }
 
-let state = null, strategies = [], riskDirty = false;
+let state = null, strategies = [], riskDirty = false, autoDirty = false;
 
 function statusDot(b) {
   const s = b.status || "";
@@ -42,7 +42,8 @@ function renderBots(bots) {
       <div class="head"><div><div class="name">${esc(b.name)}</div><div class="tick">${esc(b.symbol)} $${b.price.toFixed(2)} · ${b.dte}DTE</div></div>
         <div class="status"><span class="dot ${statusDot(b)}"></span>${esc(b.status)}</div></div>
       <select data-bot="${b.id}" aria-label="Strategy">${strategies.map((s) => `<option value="${s.name}" ${s.name === b.strategy ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
-      ${b.default_strategy && b.strategy !== b.default_strategy ? `<div class="stratnote">Switched from its usual ${esc((strategies.find((s) => s.name === b.default_strategy) || {}).label || b.default_strategy)}. <a href="#" data-restore="${b.id}" data-strat="${b.default_strategy}">Switch back</a></div>` : ""}
+      ${autoNote(b)}
+      ${b.default_strategy && b.strategy !== b.default_strategy && !autoSwitchedHere(b) ? `<div class="stratnote">Switched from its usual ${esc((strategies.find((s) => s.name === b.default_strategy) || {}).label || b.default_strategy)}. <a href="#" data-restore="${b.id}" data-strat="${b.default_strategy}">Switch back</a></div>` : ""}
       <div class="stats">
         <div class="stat"><div class="l">Today</div><div class="v ${cls(b.day_pnl)}">${money(b.day_pnl, true)}</div></div>
         <div class="stat"><div class="l">All-time</div><div class="v ${cls(b.total_pnl)}">${money(b.total_pnl, true)}</div></div>
@@ -59,6 +60,39 @@ function renderBots(bots) {
         ${p ? `<button class="btn small" data-close="${b.id}">Close trade</button>` : ""}
       </div>`;
   }
+}
+
+const stratLabel = (n) => (strategies.find((s) => s.name === n) || {}).label || n;
+const autoSwitchedHere = (b) => b.auto && b.auto.last_switch && b.auto.last_switch.to === b.strategy;
+function autoNote(b) {
+  const a = b.auto, on = state && state.auto_switch && state.auto_switch.enabled;
+  let html = "";
+  if (autoSwitchedHere(b)) {
+    const ls = a.last_switch;
+    html += `<div class="stratnote auto" title="${esc(ls.pick)}">🔁 Auto-switched from ${esc(stratLabel(ls.from))} on ${dt(ls.ts)}: ${esc(ls.why)}.`
+      + (b.default_strategy && b.strategy !== b.default_strategy ? ` <a href="#" data-restore="${b.id}" data-strat="${b.default_strategy}">Back to its usual ${esc(stratLabel(b.default_strategy))}</a>` : "") + `</div>`;
+  }
+  if (on && a) {
+    const seen = Math.min(a.trades, a.needed);
+    const nums = a.win_rate === null ? "" : ` · ${a.win_rate}% won · profit factor ${a.profit_factor === null ? "no losses" : a.profit_factor}`;
+    html += `<div class="autoreview ${a.failing ? "bad" : ""}" title="Auto-switch reviews this strategy after ${a.needed} trades on it and moves the bot to the best strategy for ${esc(b.symbol)} if it's underperforming">`
+      + (a.trades < a.needed ? `Auto-switch review: ${seen}/${a.needed} trades${nums}` : `Auto-switch: last ${state.auto_switch.review_trades} trades${nums}${a.failing ? " · underperforming" : " · on track"}`) + `</div>`;
+  }
+  return html;
+}
+
+function renderAutoSwitch(s) {
+  const a = s.auto_switch;
+  if (!a) return;
+  if (!autoDirty) {
+    $("asEnabled").checked = a.enabled; $("asReview").value = a.review_trades; $("asWin").value = a.min_win_rate;
+    $("asPf").value = a.min_profit_factor; $("asCompare").value = a.compare_trades; $("asProven").value = a.min_compare_trades;
+  }
+}
+async function renderSwitchLog() {
+  const rows = await api("/api/autoswitch/log");
+  $("switchLog").tBodies[0].innerHTML = rows.length ? rows.slice(0, 30).map((r) => `<tr><td>${dt(r.ts)}</td><td>${esc(r.bot)}</td><td>${esc(stratLabel(r.from))} → <b>${esc(stratLabel(r.to))}</b></td><td class="muted">${esc(r.why)}</td><td class="muted">${esc(r.pick)}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted">No automatic switches yet</td></tr>`;
 }
 
 function renderHeader(s) {
@@ -149,13 +183,13 @@ async function refresh() {
   try {
     state = await api("/api/state");
     strategies = state.strategies;
-    renderHeader(state); renderBots(state.bots); window.__lastState = state; if (window.renderCity) renderCity(state); renderBoard(state.leaderboard); renderFeed(state.events);
+    renderHeader(state); renderBots(state.bots); window.__lastState = state; if (window.renderCity) renderCity(state); renderBoard(state.leaderboard); renderFeed(state.events); renderAutoSwitch(state);
   } catch (e) { $("clock").textContent = "Can't reach the bots. Is run.py still running?"; }
 }
 let slow = 0;
 async function loop() {
   await refresh();
-  if (slow++ % 3 === 0) { renderTrades().catch(() => {}); if (!$("chart").matches(":hover")) renderChart().catch(() => {}); }
+  if (slow++ % 3 === 0) { renderTrades().catch(() => {}); renderSwitchLog().catch(() => {}); if (!$("chart").matches(":hover")) renderChart().catch(() => {}); }
 }
 
 document.addEventListener("change", async (e) => {
@@ -165,6 +199,7 @@ document.addEventListener("change", async (e) => {
     e.target.blur(); refresh();
   }
   if (["ksEnabled", "capEnabled", "capMax", "capBot"].includes(e.target.id)) riskDirty = true;
+  if (["asEnabled", "asReview", "asWin", "asPf", "asCompare", "asProven"].includes(e.target.id)) autoDirty = true;
 });
 document.addEventListener("click", async (e) => {
   const t = e.target;
@@ -200,6 +235,14 @@ $("saveRisk").addEventListener("click", async () => {
   } catch (err) { toast(err.message); }
   refresh();
 });
+$("saveAuto").addEventListener("click", async () => {
+  try {
+    await api("/api/autoswitch", { enabled: $("asEnabled").checked, review_trades: +$("asReview").value, min_win_rate: +$("asWin").value,
+      min_profit_factor: +$("asPf").value, compare_trades: +$("asCompare").value, min_compare_trades: +$("asProven").value });
+    autoDirty = false; toast("Auto-switch settings saved");
+  } catch (err) { toast(err.message); }
+  refresh(); renderSwitchLog().catch(() => {});
+});
 async function loadSettings() {
   const st = await api("/api/settings");
   $("setMode").value = st.mode || (state && state.mode) || "demo";
@@ -209,7 +252,33 @@ async function loadSettings() {
   $("setSecret").placeholder = st.alpaca_secret_key || "paste secret";
   $("setGh").placeholder = st.github_token || "GitHub token";
   $("setAuto").checked = st.auto_update !== false;
+  $("alHook").placeholder = st.discord_webhook || "https://discord.com/api/webhooks/…";
+  for (const [id, k] of AL_KEYS) $(id).checked = !!st[k];
+  renderAlerts(st);
 }
+const AL_KEYS = [["alOn", "alerts_enabled"], ["alTrades", "alert_trades"], ["alOpens", "alert_opens"], ["alMarket", "alert_market"],
+  ["alWarn", "alert_warnings"], ["alApp", "alert_app"], ["alReplay", "alert_replay"]];
+async function renderAlerts(st) {
+  let info = {};
+  try { info = await api("/api/alerts"); } catch (e) {}
+  const set = !!(st.discord_webhook || info.configured);
+  const [lbl, cls] = !set ? ["Not set up", "idle"] : !st.alerts_enabled ? ["Off", "idle"] : info.last_error ? ["Problem", "bad"] : ["On", "ok"];
+  $("alState").textContent = lbl; $("alState").className = "updstate " + cls;
+  $("alMeta").textContent = info.last_error ? info.last_error : info.last_sent ? `Last alert sent ${info.last_sent}` : (set ? "" : "No webhook saved yet.");
+  if (!set) $("alHelp").open = true;
+}
+$("alSave").addEventListener("click", async () => {
+  const body = { discord_webhook: $("alHook").value };
+  for (const [id, k] of AL_KEYS) body[k] = $(id).checked;
+  try { await api("/api/settings", body); $("alHook").value = ""; toast("Alert settings saved"); loadSettings(); }
+  catch (err) { toast(err.message); }
+});
+$("alTest").addEventListener("click", async () => {
+  $("alTest").disabled = true;
+  try { await api("/api/alerts/test", { webhook: $("alHook").value }); toast("Test message sent. Check Discord."); }
+  catch (err) { toast(err.message); }
+  $("alTest").disabled = false;
+});
 $("saveSettings").addEventListener("click", async () => {
   try {
     await api("/api/settings", { mode: $("setMode").value, replay_speed: +$("setSpeed").value, replay_days: +$("setDays").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value,

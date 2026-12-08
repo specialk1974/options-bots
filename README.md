@@ -54,11 +54,50 @@ data plan, set `stock_feed: sip` and `options_feed: opra` for exchange-grade quo
 Optional: set `broker: alpaca_paper` to also send every order to your Alpaca paper
 account, so you can see them on Alpaca's site too.
 
+## Bot City and the trading rooms
+
+The 3D city at the top of the dashboard has one tower per bot. Cars on the ring road,
+the elevated trains and the highway speed up while bots are scanning or in a trade, and
+a gold truck drives each win from the bot's tower to the Treasury (a red one for a loss).
+
+**Click a tower** to step inside its trading room and watch that bot work:
+
+- **Big centre screen**: the chart it trades, with the same EMAs and VWAP it uses, its
+  entry line and the live P&L of its open trade.
+- **Left screen (scanner)**: what it's looking for, each entry check ticked or crossed,
+  how ready it is, and its own log of what it did and what it's waiting for.
+- **Right screen**: what it has earned and its last trades.
+- **The robot** types while scanning, leans in during a trade, celebrates a win, slumps
+  after a loss and naps when the market is closed.
+
+Click a screen to read it up close, use the arrows to visit the next bot, and press Esc
+or **Back to city** to leave.
+
 ## Switching a bot's strategy
 
 Use the dropdown on the bot's card, or change `strategy:` in `config.yaml`. A trade
 that's already open finishes under the rules it was opened with. The **Strategy
 scoreboard** shows win rate and P&L per strategy and ticker, so you can compare.
+
+## Auto-switch (bots move to the best strategy by themselves)
+
+On by default. Every time a bot closes a trade, the app looks at that bot's last 20
+trades on its current strategy. If the win rate is under 45% or the profit factor
+(money won / money lost) is under 1.0, the strategy is underperforming, and the bot
+switches to the strategy that's making the most per trade on the same ticker (scored on
+the last 30 trades any bot made with it there, needing at least 10). It keeps trading,
+it doesn't pause. If no other strategy has a track record on that ticker yet, it tries
+an untested one so it can learn. If every other strategy is doing worse, it stays put
+and is checked again 20 trades later.
+
+- A switch only happens between trades, never in the middle of one.
+- Trade history is never deleted. After a switch the new strategy is judged only on
+  its own trades from that point on.
+- Each bot card shows its review progress (e.g. "12/20 trades · 42% won") and, after a
+  switch, why it happened with a link back to its usual strategy.
+- The **Auto-switch strategies** panel has the on/off switch, every threshold, and a
+  log of every switch. Settings are also in `config.yaml` under `auto_switch`.
+- Session reports list every automatic switch.
 
 ## The strategies
 
