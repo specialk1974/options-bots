@@ -27,7 +27,7 @@
     ["max_hold_minutes", "Time limit (minutes, 0 = none)", "int", 5], ["max_trades_per_day", "Max trades a day", "int", 1],
   ];
   let info = null, strategies = [], ready = false;
-  const S = { A: null, B: null };   // {strategy, settings}
+  const S = { A: null, B: null, C: null };   // {strategy, settings}
 
   async function init() {
     if (ready) return;
@@ -46,16 +46,19 @@
     S.A = { strategy: info.strategy, settings: { ...info.settings[info.strategy] } };
     // B starts as the same setup with the two new features turned on, ready to compare
     S.B = { strategy: info.strategy, settings: { ...info.settings[info.strategy], trail_after_pct: 0.15, trail_giveback_pct: 0.08, sizing: "risk" } };
-    draw("A"); draw("B");
+    // C starts with only the trailing stop on, so A / B / C show each feature's effect
+    S.C = { strategy: info.strategy, settings: { ...info.settings[info.strategy], trail_after_pct: 0.15, trail_giveback_pct: 0.08 } };
+    drawAll();
   }
 
   function val(k, v, kind) { return kind === "pct" ? +(v * 100).toFixed(2) : v; }
   function draw(L) {
     const s = S[L], st = s.settings, el = $("setup" + L);
-    const off = L === "B" && !$("labCompare").checked;
+    const off = !on(L);
     el.classList.toggle("off", off);
+    el.hidden = L === "C" && off;
     const applied = info.applied && info.applied[s.strategy];
-    el.innerHTML = `<h3><span class="lg${L}">Setup ${L}</span>${L === "A" ? `<span class="muted">starts as the bot's current settings</span>` : `<button class="btn small" data-copy="1" style="flex:0">Copy A here</button>`}</h3>
+    el.innerHTML = `<h3><span class="lg${L}">Setup ${L}</span>${L === "A" ? `<span class="muted">starts as the bot's current settings</span>` : `<button class="btn small" data-copy="${L}" style="flex:0">Copy A here</button>`}</h3>
       <div class="grid">
         <label style="grid-column:1/-1">Strategy <select data-k="strategy">${strategies.map((x) => `<option value="${x.name}" ${x.name === s.strategy ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
         ${applied ? `<div class="applied" style="grid-column:1/-1">This bot already uses Lab settings for ${esc(label(s.strategy))}.</div>` : ""}
@@ -71,12 +74,17 @@
         <label>…down to % of normal size<input type="number" data-k="shrink_factor" data-kind="pct" step="10" min="10" max="100" value="${val(0, st.shrink_factor, "pct")}" ${st.sizing === "risk" ? "" : "disabled"}></label>
       </div>`;
   }
+  const on = (L) => L === "A" || (L === "B" ? $("labCompare").checked : $("labCompareC").checked);
+  function drawAll() {
+    ["A", "B", "C"].forEach(draw);
+    $("setups").classList.toggle("three", on("C"));
+  }
   const label = (n) => (strategies.find((x) => x.name === n) || {}).label || n;
 
   function onEdit(e) {
     const el = e.target.closest(".setup"); if (!el) return;
     const L = el.id.slice(-1), s = S[L], k = e.target.dataset.k; if (!k) return;
-    if (k === "strategy") { s.strategy = e.target.value; s.settings = { ...info.settings[s.strategy], ...(L === "B" ? { trail_after_pct: s.settings.trail_after_pct, trail_giveback_pct: s.settings.trail_giveback_pct, sizing: s.settings.sizing } : {}) }; return draw(L); }
+    if (k === "strategy") { s.strategy = e.target.value; s.settings = { ...info.settings[s.strategy], ...(L !== "A" ? { trail_after_pct: s.settings.trail_after_pct, trail_giveback_pct: s.settings.trail_giveback_pct, sizing: s.settings.sizing } : {}) }; return draw(L); }
     if (k === "trail_on") { s.settings.trail_after_pct = e.target.checked ? (s.settings._trail || 0.15) : 0; return draw(L); }
     if (k === "sizing") { s.settings.sizing = e.target.value; return draw(L); }
     let v = parseFloat(e.target.value); if (isNaN(v)) return;
@@ -86,16 +94,18 @@
   }
   document.querySelector(".setups").addEventListener("change", onEdit);
   document.querySelector(".setups").addEventListener("click", (e) => {
-    if (e.target.dataset.copy) { S.B = JSON.parse(JSON.stringify(S.A)); draw("B"); }
+    const L = e.target.dataset.copy;
+    if (L) { S[L] = JSON.parse(JSON.stringify(S.A)); draw(L); }
   });
   $("labBot").addEventListener("change", loadBot);
-  $("labCompare").addEventListener("change", () => draw("B"));
+  $("labCompare").addEventListener("change", drawAll);
+  $("labCompareC").addEventListener("change", drawAll);
 
   const payload = (L) => { const st = { ...S[L].settings }; delete st._trail; return { label: L, strategy: S[L].strategy, settings: st }; };
 
   // ---- run / poll
   $("labRun").addEventListener("click", async () => {
-    const setups = [payload("A")]; if ($("labCompare").checked) setups.push(payload("B"));
+    const setups = ["A", "B", "C"].filter(on).map(payload);
     try { await api("/api/lab/run", { bot_id: $("labBot").value, days: +$("labDays").value, setups }); poll(); }
     catch (err) { toast(err.message); }
   });
@@ -138,7 +148,7 @@
     const head = `<thead><tr><th></th>${R.map((r) => `<th class="lg${r.label}">Setup ${r.label} · ${esc(r.strategy_label)}</th>`).join("")}</tr></thead>`;
     const body = rows.map(([name, get, fmt, better]) => {
       const vals = R.map(get);
-      const best = R.length > 1 && better && vals[0] !== vals[1] ? (better > 0 ? Math.max(...vals) : Math.min(...vals)) : null;
+      const best = R.length > 1 && better && new Set(vals).size > 1 ? (better > 0 ? Math.max(...vals) : Math.min(...vals)) : null;
       return `<tr><td>${name}</td>${R.map((r, i) => `<td class="${best !== null && vals[i] === best ? "win" : ""}">${fmt(vals[i], r)}</td>`).join("")}</tr>`;
     }).join("") + `<tr><td>How trades closed</td>${R.map((r) => `<td class="muted">${r.exit_reasons.map(([k, n]) => `${esc(k)} ${n}`).join(" · ")}</td>`).join("")}</tr>`;
     $("labTable").innerHTML = head + `<tbody>${body}</tbody>`;
@@ -159,7 +169,7 @@
     const lo = Math.min(...all), hi = Math.max(...all), span = hi - lo || 1;
     const n = Math.max(...R.map((r) => r.daily.length));
     const x = (i) => P + (i / Math.max(1, n)) * (W - 2 * P), y = (v) => H - P - ((v - lo) / span) * (H - 2 * P);
-    const colors = { A: "#5b8cff", B: "#f59e0b" };
+    const colors = { A: "#5b8cff", B: "#f59e0b", C: "#2dd4bf" };
     const lines = R.map((r) => `<polyline fill="none" stroke="${colors[r.label]}" stroke-width="2" points="${[r.start, ...r.daily.map((d) => d.equity)].map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}"/>`).join("");
     const base = `<line x1="${P}" x2="${W - P}" y1="${y(R[0].start)}" y2="${y(R[0].start)}" stroke="#334155" stroke-dasharray="4 4"/>`;
     $("labChart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${base}${lines}</svg>`
