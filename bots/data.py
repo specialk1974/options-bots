@@ -303,6 +303,7 @@ class ReplayData(DemoData):
         self.iv = 0.18
         self.day_i = 0
         self.finished = False
+        self.resumed = resume_at is not None    # carrying on a replay from an earlier run of the app
         if resume_at:
             self._resume(resume_at.astimezone(ET))
         else:
