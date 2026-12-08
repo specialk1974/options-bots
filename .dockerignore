@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+.env
+data/
+sessions/
+settings.json
+bots.log
+build/
+dist/
+__pycache__/
+*.pyc
+data-server/
