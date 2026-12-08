@@ -42,6 +42,7 @@ function renderBots(bots) {
       <div class="head"><div><div class="name">${esc(b.name)}</div><div class="tick">${esc(b.symbol)} $${b.price.toFixed(2)} · ${b.dte}DTE</div></div>
         <div class="status"><span class="dot ${statusDot(b)}"></span>${esc(b.status)}</div></div>
       <select data-bot="${b.id}" aria-label="Strategy">${strategies.map((s) => `<option value="${s.name}" ${s.name === b.strategy ? "selected" : ""}>${esc(s.label)}</option>`).join("")}</select>
+      ${rankNote(b)}
       ${autoNote(b)}
       ${b.default_strategy && b.strategy !== b.default_strategy && !autoSwitchedHere(b) ? `<div class="stratnote">Switched from its usual ${esc((strategies.find((s) => s.name === b.default_strategy) || {}).label || b.default_strategy)}. <a href="#" data-restore="${b.id}" data-strat="${b.default_strategy}">Switch back</a></div>` : ""}
       <div class="stats">
@@ -62,6 +63,13 @@ function renderBots(bots) {
   }
 }
 
+function rankNote(b) {
+  const r = b.rank;
+  if (!r || r.rank === null) return `<div class="ranknote muted">Rank: no closed trades yet</div>`;
+  const pf = r.profit_factor === null ? "no losses" : r.profit_factor;
+  return `<div class="ranknote" title="Score out of 100 from profit factor (50 pts), win rate (30 pts) and average win vs average loss (20 pts). Average win ${money(r.avg_win)}, average loss ${money(r.avg_loss)}.">`
+    + `<b class="rk rk${r.rank}">#${r.rank}</b> of ${r.of} · score <b>${Math.round(r.score)}</b>/100 · profit factor ${pf}</div>`;
+}
 const stratLabel = (n) => (strategies.find((s) => s.name === n) || {}).label || n;
 const autoSwitchedHere = (b) => b.auto && b.auto.last_switch && b.auto.last_switch.to === b.strategy;
 function autoNote(b) {
@@ -126,9 +134,9 @@ function renderHeader(s) {
 }
 
 function renderBoard(rows) {
-  $("board").tBodies[0].innerHTML = rows.length ? rows.map((r) => `<tr><td>${esc(r.strategy)}</td><td>${esc(r.symbol)}</td><td>${r.trades}</td>
-    <td>${r.win_rate}%</td><td class="pos">${money(r.avg_win)}</td><td class="neg">${money(r.avg_loss)}</td><td class="${cls(r.pnl)}"><b>${money(r.pnl, true)}</b></td></tr>`).join("")
-    : `<tr><td colspan="7" class="muted">No closed trades yet</td></tr>`;
+  $("board").tBodies[0].innerHTML = rows.length ? rows.map((r) => `<tr><td>${r.rank}</td><td>${esc(r.strategy)}</td><td>${esc(r.symbol)}</td><td>${r.trades}</td>
+    <td>${r.win_rate}%</td><td>${r.profit_factor === null ? "no losses" : r.profit_factor}</td><td class="pos">${money(r.avg_win)}</td><td class="neg">${money(r.avg_loss)}</td><td class="${cls(r.pnl)}"><b>${money(r.pnl, true)}</b></td><td><b>${Math.round(r.score)}</b></td></tr>`).join("")
+    : `<tr><td colspan="10" class="muted">No closed trades yet</td></tr>`;
 }
 
 function renderFeed(ev) {
@@ -146,6 +154,7 @@ async function renderTrades() {
 async function renderChart() {
   const pts = await api("/api/equity");
   const box = $("chart");
+  if (!box.clientWidth) return;   // dashboard tab hidden (Backtest Lab open)
   if (pts.length < 2) { box.innerHTML = `<div class="muted" style="padding:20px">The chart fills in once the market is open.</div>`; return; }
   const W = box.clientWidth, H = box.clientHeight, pl = 64, pr = 12, pt = 10, pb = 24;
   const ys = pts.map((p) => p.equity), lo = Math.min(...ys), hi = Math.max(...ys), pad = Math.max((hi - lo) * 0.1, 10);

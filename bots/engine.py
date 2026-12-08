@@ -15,7 +15,8 @@ from .models import Leg, Position
 from .risk import RiskManager
 from .store import Store
 from .strategies import STRATEGIES
-from .strategies.base import Context, in_window
+from .strategies.base import COMMON_DEFAULTS, Context, in_window
+from . import sizing as SZ
 from .util import parse_hhmm, parse_occ
 
 log = logging.getLogger("engine")
@@ -34,6 +35,7 @@ class Bot:
         self.last_switch = saved.get("last_switch")        # the most recent automatic switch, for the dashboard
         self.reviewed_at = saved.get("reviewed_at", 0)     # trades on this strategy when it was last kept despite failing
         self.overrides = cfg.get("overrides", {}) or {}
+        self.lab_settings = saved.get("lab_settings", {}) or {}   # {strategy: {setting: value}} from the Backtest Lab
         self.strategy_defaults = strategy_defaults
         self.position: Position | None = None
         self.status = "Starting"
@@ -53,9 +55,11 @@ class Bot:
 
     def params(self, name: str | None = None) -> dict:
         name = name or self.strategy_name
-        p = dict(STRATEGIES[name].defaults)
+        p = dict(COMMON_DEFAULTS)
+        p.update(STRATEGIES[name].defaults)
         p.update(self.strategy_defaults.get(name, {}) or {})
         p.update(self.overrides.get(name, {}) or {})
+        p.update(self.lab_settings.get(name, {}) or {})  # applied from the Backtest Lab
         return p
 
 
@@ -125,7 +129,8 @@ class Engine:
 
     def save_bot_settings(self):
         self.store.set("bots", {b.id: {"strategy": b.strategy_name, "paused": b.paused, "strategy_since": b.strategy_since,
-                                       "last_switch": b.last_switch, "reviewed_at": b.reviewed_at} for b in self.bots})
+                                       "last_switch": b.last_switch, "reviewed_at": b.reviewed_at,
+                                       "lab_settings": b.lab_settings} for b in self.bots})
 
     def save_risk(self):
         s = self.risk.s
@@ -300,26 +305,19 @@ class Engine:
     def open(self, bot: Bot, plan, reason: str, p: dict, now: datetime):
         price = self.broker.open_price(plan.legs)
         bp = self.bot_buying_power(bot)
-        if plan.kind == "long_option":
-            per_contract = price * 100
-            if per_contract <= 0:
-                return
-            qty = math.floor(min(bot.allocation * p["size_pct"], bp) / per_contract)
-            max_loss_each = per_contract
-        else:
-            width = abs(plan.legs[0][0].strike - plan.legs[1][0].strike)
-            max_loss_each = (width - price) * 100
-            if max_loss_each <= 0:
-                return
-            qty = math.floor(min(bot.allocation * p["risk_pct"], bp) / max_loss_each)
-        qty = min(qty, int(p["max_contracts"]))
+        size = SZ.contracts(plan, price, p, bot.allocation, bot.allocation + self.realized(bot.id), bp,
+                            SZ.loss_streak(self.store.trades(), bot.id))
+        if size is None:
+            return
+        qty, max_loss_each, size_note = size
         if qty < 1:
-            bot.last_action = "Signal but not enough buying power for 1 contract"
+            bot.last_action = "Signal but " + (size_note or "not enough buying power for 1 contract")
             return
         pos = Position(bot_id=bot.id, strategy=bot.strategy_name, kind=plan.kind, direction=plan.direction,
                        legs=[Leg(q.symbol, side) for q, side in plan.legs], qty=qty, entry_price=price,
                        opened_at=now, description=plan.description, max_loss=max_loss_each * qty, mark=price,
-                       meta={"entry_reason": reason, "underlying_at_entry": round(self.data.last_price(bot.symbol), 2)})
+                       meta={"entry_reason": reason, "underlying_at_entry": round(self.data.last_price(bot.symbol), 2),
+                             **({"sizing": size_note} if size_note else {})})
         self.broker.submit_open(pos)
         bot.position = pos
         bot.trades_today += 1
@@ -384,7 +382,7 @@ class Engine:
                            f"so it stays on it. Checking again after {self.auto.review_trades} more trades.", "warn")
             return
         if how == "best":
-            pick = (f"{STRATEGIES[name].label} is the best on {bot.symbol}: {best['win_rate']:.0f}% win rate, "
+            pick = (f"{STRATEGIES[name].label} ranks best on {bot.symbol} (score {best['score']:.0f}/100 vs {cur['score']:.0f}): {best['win_rate']:.0f}% win rate, "
                     f"profit factor {AS.fmt_pf(best['profit_factor'])}, {'+' if best['per_trade'] >= 0 else '-'}${abs(best['per_trade']):,.2f} a trade over {best['trades']} trades")
         else:
             pick = (f"no other strategy has a track record on {bot.symbol} yet, so it's trying "
@@ -454,6 +452,25 @@ class Engine:
             self.save_bot_settings()
             self.note(bot, f"Strategy switched {STRATEGIES[old].label} -> {STRATEGIES[name].label}"
                            + (" (open trade keeps its original rules)" if bot.position else ""))
+
+    def apply_lab(self, bot_id: str, strategy: str, settings: dict):
+        """Use a setup from the Backtest Lab on this bot from its next trade (an open trade keeps its rules).
+        Empty settings clears what was applied before, going back to config.yaml's settings."""
+        from .backtest import clean_settings
+        if strategy not in STRATEGIES:
+            raise ValueError(f"unknown strategy {strategy}")
+        clean = clean_settings(settings)
+        with self.lock:
+            bot = self.by_id[bot_id]
+            if clean:
+                bot.lab_settings[strategy] = clean
+            else:
+                bot.lab_settings.pop(strategy, None)
+            self.save_bot_settings()
+            if strategy != bot.strategy_name:
+                self.set_strategy(bot_id, strategy)
+            what = ", ".join(f"{k}={v}" for k, v in clean.items()) or "back to the usual settings"
+            self.note(bot, f"Backtest Lab setup applied to {STRATEGIES[strategy].label}: {what}")
 
     def set_paused(self, bot_id: str, paused: bool):
         with self.lock:
@@ -529,26 +546,26 @@ class Engine:
                                for t in bt[:5]],
                     "room": self._room_safe(b),
                 })
-            board = {}
+            # Strategy scoreboard and bot ranking: both scored on profit and win rate together (see autoswitch.score)
+            groups: dict = {}
             for t in trades:
-                k = (t["strategy"], t["symbol"])
-                d = board.setdefault(k, {"strategy": STRATEGIES.get(t["strategy"]).label if t["strategy"] in STRATEGIES else t["strategy"],
-                                         "symbol": t["symbol"], "trades": 0, "wins": 0, "pnl": 0.0, "win_sum": 0.0, "loss_sum": 0.0})
-                d["trades"] += 1
-                d["pnl"] += t["pnl"]
-                if t["pnl"] > 0:
-                    d["wins"] += 1
-                    d["win_sum"] += t["pnl"]
-                else:
-                    d["loss_sum"] += t["pnl"]
+                groups.setdefault((t["strategy"], t["symbol"]), []).append(t)
             leaderboard = []
-            for d in board.values():
-                losses = d["trades"] - d["wins"]
-                leaderboard.append({"strategy": d["strategy"], "symbol": d["symbol"], "trades": d["trades"],
-                                    "win_rate": round(100 * d["wins"] / d["trades"], 1), "pnl": round(d["pnl"], 2),
-                                    "avg_win": round(d["win_sum"] / d["wins"], 2) if d["wins"] else 0,
-                                    "avg_loss": round(d["loss_sum"] / losses, 2) if losses else 0})
-            leaderboard.sort(key=lambda d: d["pnl"], reverse=True)
+            for (name, sym), ts in groups.items():
+                st = AS.stats(ts)
+                leaderboard.append({"strategy": STRATEGIES[name].label if name in STRATEGIES else name, "symbol": sym,
+                                    "trades": st["trades"], "win_rate": st["win_rate"], "pnl": st["pnl"],
+                                    "avg_win": st["avg_win"], "avg_loss": st["avg_loss"],
+                                    "profit_factor": None if st["profit_factor"] == float("inf") else round(st["profit_factor"], 2),
+                                    "score": st["score"], "per_trade": st["per_trade"]})
+            leaderboard = AS.rank(leaderboard)
+            ranked = AS.rank([{"id": b["id"], **AS.stats([t for t in trades if t["bot_id"] == b["id"]])} for b in bots])
+            by_rank = {r["id"]: r for r in ranked}
+            for b in bots:
+                r = by_rank[b["id"]]
+                b["rank"] = {"rank": r["rank"] if r["trades"] else None, "of": len(bots), "score": r["score"],
+                             "profit_factor": None if r["profit_factor"] == float("inf") else round(r["profit_factor"], 2),
+                             "avg_win": r["avg_win"], "avg_loss": r["avg_loss"]}
             day_pnl = sum(b["day_pnl"] for b in bots)
             all_wins = sum(b["wins"] for b in bots)
             return {

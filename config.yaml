@@ -96,6 +96,18 @@ bots:
     enabled: true
 
 # ---------------------------------------------------------------
+#  Trailing stop and risk-based sizing (both OFF unless you add them).
+#  Any strategy below (or a bot's overrides) can use:
+#    trail_after_pct: 0.15      # once a trade is up 15%...
+#    trail_giveback_pct: 0.08   # ...close it if it gives back 8% from its best (no fixed profit target)
+#    sizing: risk               # size by risk instead of the usual fixed size
+#    risk_per_trade_pct: 0.03   # hitting the stop costs about 3% of the bot's money
+#    shrink_after_losses: 2     # after 2 losses in a row...
+#    shrink_factor: 0.5         # ...trade half size until a winner
+#  The easiest way to set these is the Backtest Lab tab: test them, then click Apply.
+# ---------------------------------------------------------------
+
+# ---------------------------------------------------------------
 #  Strategy settings shared by every bot using that strategy.
 #  Leave a value out to use the built-in default (see bots/strategies/*.py).
 # ---------------------------------------------------------------

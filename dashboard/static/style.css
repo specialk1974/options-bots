@@ -200,3 +200,27 @@ a.btn{text-decoration:none;display:inline-block}
 .roomhud .rh-nav{display:flex;gap:6px}
 .roomhud .rh-hint{position:absolute;right:14px;bottom:10px;font-size:11px;color:#8f97d8}
 .citylegend b.room{color:#3ad7ff}
+
+/* ---- tabs + Backtest Lab ---- */
+.tabs{display:flex;gap:6px;padding:10px 24px 0;max-width:1500px;margin:0 auto}
+.tab{background:none;border:1px solid transparent;color:var(--muted);padding:8px 14px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+.tab:hover{color:var(--text)}.tab.on{color:var(--text);background:var(--panel);border-color:var(--line)}
+.ranknote{font-size:12px;color:var(--muted)}.ranknote .rk{color:var(--text);margin-right:2px}.ranknote .rk1{color:#fcd34d}
+.labbar{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.labbar select{width:auto;margin-left:6px}
+.labprog{margin-top:12px}.labprog .updbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.labprog .updbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.setups{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.setup.off{opacity:.45}
+.setup h3{margin:0 0 10px;font-size:14px;display:flex;justify-content:space-between;align-items:center;min-height:30px}
+.setup h3 .btn{white-space:nowrap}
+.setup .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
+.setup label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.setup input[type=number]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
+.setup .grp{grid-column:1/-1;border-top:1px solid var(--line);padding-top:10px;margin-top:2px;color:var(--text);font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:10px}
+.setup .hint{grid-column:1/-1;font-size:11.5px;color:var(--muted);margin-top:-4px}
+.setup .applied{font-size:11.5px;color:#93c5fd}
+.labres{display:grid;grid-template-columns:1fr 1.1fr;gap:18px}
+.cmp td:not(:first-child),.cmp th:not(:first-child){text-align:right}
+.cmp td.win{color:var(--good);font-weight:700}
+.lgA{color:#5b8cff}.lgB{color:#f59e0b}
+@media(max-width:900px){.setups,.labres{grid-template-columns:1fr}}

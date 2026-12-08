@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 STATIC = Path(__file__).parent / "static"
 
 
-def create_app(engine, updater=None, restart=None, alerts=None) -> FastAPI:
+def create_app(engine, updater=None, restart=None, alerts=None, lab=None) -> FastAPI:
     from bots import settings as app_settings
     from bots.version import VERSION
 
@@ -211,6 +211,45 @@ def create_app(engine, updater=None, restart=None, alerts=None) -> FastAPI:
     @app.get("/api/autoswitch/log")
     def autoswitch_log():
         return engine.store.get("auto_switch_log", []) or []
+
+    # ---------------------------------------------------------------- Backtest Lab
+    def need_lab():
+        if not lab:
+            raise HTTPException(400, "The Backtest Lab isn't available in this copy")
+
+    @app.get("/api/lab/setup/{bot_id}")
+    def lab_setup(bot_id: str):
+        need_lab()
+        bot_or_404(bot_id)
+        return lab.setup_info(bot_id)
+
+    @app.post("/api/lab/run")
+    def lab_run(body: dict = Body(...)):
+        need_lab()
+        try:
+            return lab.start(body.get("bot_id", ""), int(body.get("days", 60)), body.get("setups") or [])
+        except (TypeError, ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/lab/status")
+    def lab_status():
+        need_lab()
+        return lab.status()
+
+    @app.post("/api/lab/cancel")
+    def lab_cancel():
+        need_lab()
+        lab.cancel()
+        return {"ok": True}
+
+    @app.post("/api/lab/apply")
+    def lab_apply(body: dict = Body(...)):
+        bot_or_404(body.get("bot_id", ""))
+        try:
+            engine.apply_lab(body["bot_id"], body.get("strategy", ""), body.get("settings") or {})
+        except (KeyError, TypeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
 
     @app.post("/api/risk")
     def risk(body: dict = Body(...)):
