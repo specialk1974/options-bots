@@ -224,3 +224,5 @@ a.btn{text-decoration:none;display:inline-block}
 .cmp td.win{color:var(--good);font-weight:700}
 .lgA{color:#5b8cff}.lgB{color:#f59e0b}
 @media(max-width:900px){.setups,.labres{grid-template-columns:1fr}}
+.roomhud .rh-views{position:absolute;left:12px;bottom:10px;display:flex;gap:6px}
+.roomhud .rh-views .btn{font-size:12px;padding:4px 10px}

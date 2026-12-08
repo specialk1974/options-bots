@@ -7,6 +7,7 @@
 // Click a screen to zoom in on it, drag to look around, Esc or "Back to city" to leave.
 import * as THREE from "three";
 import { OrbitControls } from "./vendor/jsm/controls/OrbitControls.js";
+import { decorate } from "./room_decor.js";
 
 const NEON = { green: "#39ff88", pink: "#ff3d7f", cyan: "#3ad7ff", amber: "#ffb347", dim: "#7f8cff", red: "#ff4d5e", gold: "#ffd84a" };
 const ACCENTS = ["#7ad7ff", "#b79cff", "#ffd166", "#7dffb2", "#ff9ad5", "#9be7ff", "#ffb38a"];
@@ -201,6 +202,10 @@ export function createRoom({ renderer, host }) {
   const MAIN = monitor({ name: "chart", w: 1.62, h: 0.93, pos: new THREE.Vector3(0.15, 1.42, -0.5), ry: 0, cw: 1280, ch: 734 });
   const SCAN = monitor({ name: "scanner", w: 0.84, h: 0.66, pos: new THREE.Vector3(-1.12, 1.28, -0.28), ry: 0.6, cw: 860, ch: 676 });
   const STATS = monitor({ name: "stats", w: 0.8, h: 0.6, pos: new THREE.Vector3(1.42, 1.26, -0.26), ry: -0.6, cw: 860, ch: 646 });
+
+  // ---------- decorations (shelves, trophies, rack, TV, plants, lamps...) ----------
+  const decor = decorate(scene, { glow, legMat });
+  screens.push(...decor.screens);
 
   // ---------- chair ----------
   const chair = new THREE.Group(); chair.position.set(0, 0, 0.95); scene.add(chair);
@@ -434,6 +439,7 @@ export function createRoom({ renderer, host }) {
   hud.innerHTML = `<div class="rh-top"><button class="btn rh-back">◂ Back to city</button>
       <div class="rh-title"><b class="rh-name"></b><span class="rh-sub"></span></div>
       <div class="rh-nav"><button class="btn rh-prev" title="Previous bot">◂</button><button class="btn rh-next" title="Next bot">▸</button><button class="btn rh-card">Bot card ↓</button></div></div>
+    <div class="rh-views"><button class="btn" data-v="desk">Desk</button><button class="btn" data-v="shelf">Trophy shelf</button><button class="btn" data-v="lounge">Lounge</button></div>
     <div class="rh-hint">drag to look around · scroll to zoom · click a screen to read it up close · Esc to leave</div>`;
   host.appendChild(hud);
   const api = { active: false, scene, camera, controls };
@@ -443,6 +449,7 @@ export function createRoom({ renderer, host }) {
     const b = botList().find((x) => x.id === id); if (!b) return;
     cur = id; last = null; zoomed = null; react = null;
     setAccent(id);
+    decor.setAccent(accent, b);
     drawSign(b.name, accent);
     update(window.__lastState, true);
     flyTo(VIEW, 0.9, true);
@@ -455,6 +462,7 @@ export function createRoom({ renderer, host }) {
     hud.querySelector(".rh-name").textContent = b.name;
     hud.querySelector(".rh-sub").innerHTML = ` · ${esc(b.symbol)} · ${esc(b.strategy_label)} · <span style="color:${MOOD_COLOR[m]}">${MOOD_TEXT[m]}</span>`;
     drawMain(b, state); drawScanner(b); drawStats(b); drawClock((state.now || "").slice(11, 16)); drawChest(m, b);
+    decor.update(b, state, m);
     last = b;
   }
   api.event = (kind, id, pnl) => {
@@ -474,7 +482,10 @@ export function createRoom({ renderer, host }) {
   }
   function flyTo(v, dur = 0.8, instant) {
     if (instant) { camera.position.copy(v.pos).add(new THREE.Vector3(1.2, 0.6, 1.6)); controls.target.copy(v.target); }
-    tween = { fromP: camera.position.clone(), fromT: controls.target.clone(), toP: v.pos.clone(), toT: v.target.clone(), t: now(), dur };
+    // let you look around this spot, but not swing round behind the desk or through a wall
+    const az = Math.atan2(v.pos.x - v.target.x, v.pos.z - v.target.z), spread = v.spread ?? 0.75;
+    controls.minAzimuthAngle = -Infinity; controls.maxAzimuthAngle = Infinity;
+    tween = { az: [az - spread, az + spread], fromP: camera.position.clone(), fromT: controls.target.clone(), toP: v.pos.clone(), toT: v.target.clone(), t: now(), dur };
   }
   const now = () => performance.now() / 1000 - t0;
 
@@ -490,6 +501,12 @@ export function createRoom({ renderer, host }) {
   };
   api.update = (state) => update(state);
   const step = (d) => { const l = botList(); if (!l.length) return; const i = l.findIndex((b) => b.id === cur); show(l[(i + d + l.length) % l.length].id); };
+  const VIEWS = {
+    desk: VIEW,
+    shelf: { pos: new THREE.Vector3(0.7, 1.75, 1.9), target: new THREE.Vector3(-3.0, 1.25, 0.6), spread: 0.6 },
+    lounge: { pos: new THREE.Vector3(-0.6, 1.85, 3.2), target: new THREE.Vector3(3.0, 1.2, -0.2), spread: 0.6 },
+  };
+  hud.querySelectorAll(".rh-views .btn").forEach((el) => (el.onclick = () => { zoomed = null; flyTo(VIEWS[el.dataset.v]); }));
   hud.querySelector(".rh-back").onclick = () => api.close();
   hud.querySelector(".rh-prev").onclick = () => step(-1);
   hud.querySelector(".rh-next").onclick = () => step(1);
@@ -508,7 +525,7 @@ export function createRoom({ renderer, host }) {
       const d = 1.28 * Math.max(s.h, s.w / camera.aspect) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
       zoomed = s.name; flyTo({ pos: s.center.clone().addScaledVector(s.n, d), target: s.center.clone() });
     }
-    else { zoomed = null; flyTo(VIEW); }
+    else if (zoomed) { zoomed = null; flyTo(VIEW); }
   };
   api.resize = (w, h) => { camera.aspect = w / h; camera.updateProjectionMatrix(); };
 
@@ -520,9 +537,12 @@ export function createRoom({ renderer, host }) {
     if (tween) {
       const e = Math.min(1, (t - tween.t) / tween.dur), k = 1 - (1 - e) ** 3;
       camera.position.lerpVectors(tween.fromP, tween.toP, k); controls.target.lerpVectors(tween.fromT, tween.toT, k);
-      if (e >= 1) tween = null;
-    }
-    controls.update();
+      camera.lookAt(controls.target);
+      if (e >= 1) { controls.minAzimuthAngle = tween.az[0]; controls.maxAzimuthAngle = tween.az[1]; tween = null; controls.update(); }
+    } else controls.update();
+    // keep the camera inside the room
+    const cp = camera.position, cx = THREE.MathUtils.clamp(cp.x, -2.9, 3.45), cy = THREE.MathUtils.clamp(cp.y, 0.35, 3.65), cz = THREE.MathUtils.clamp(cp.z, -1.95, 4.1);
+    if (cx !== cp.x || cy !== cp.y || cz !== cp.z) cp.set(cx, cy, cz);
     const b = last, m = mood;
     const R = react && t - react.t < 2.6 ? react : null;
     // where the robot looks: scanner while scanning, chart while in a trade, down while asleep
@@ -575,6 +595,7 @@ export function createRoom({ renderer, host }) {
         confetti.pts.geometry.attributes.position.needsUpdate = true; confetti.pts.material.opacity = 1 - e / 2.6; }
     }
     screenLight.intensity = m === "sleep" ? 2.5 : 6;
+    decor.tick(t, reduce);
   };
 
   return api;
