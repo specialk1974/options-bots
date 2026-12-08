@@ -54,6 +54,25 @@ data plan, set `stock_feed: sip` and `options_feed: opra` for exchange-grade quo
 Optional: set `broker: alpaca_paper` to also send every order to your Alpaca paper
 account, so you can see them on Alpaca's site too.
 
+## Bot City and the trading rooms
+
+The 3D city at the top of the dashboard has one tower per bot. Cars on the ring road,
+the elevated trains and the highway speed up while bots are scanning or in a trade, and
+a gold truck drives each win from the bot's tower to the Treasury (a red one for a loss).
+
+**Click a tower** to step inside its trading room and watch that bot work:
+
+- **Big centre screen**: the chart it trades, with the same EMAs and VWAP it uses, its
+  entry line and the live P&L of its open trade.
+- **Left screen (scanner)**: what it's looking for, each entry check ticked or crossed,
+  how ready it is, and its own log of what it did and what it's waiting for.
+- **Right screen**: what it has earned and its last trades.
+- **The robot** types while scanning, leans in during a trade, celebrates a win, slumps
+  after a loss and naps when the market is closed.
+
+Click a screen to read it up close, use the arrows to visit the next bot, and press Esc
+or **Back to city** to leave.
+
 ## Switching a bot's strategy
 
 Use the dropdown on the bot's card, or change `strategy:` in `config.yaml`. A trade

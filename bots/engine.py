@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 import traceback
 from collections import deque
@@ -41,6 +42,8 @@ class Bot:
         self.last_exit: datetime | None = None
         self.losses_today = 0
         self._strats = {}
+        self.thoughts: deque = deque(maxlen=40)   # the bot's running log for the trading room
+        self._seen = ("", "", "")
 
     def strategy(self, name: str | None = None):
         name = name or self.strategy_name
@@ -176,6 +179,7 @@ class Engine:
                     b.status = "Error"
                     b.last_action = str(e)[:160]
                     log.error("%s failed: %s\n%s", b.name, e, traceback.format_exc())
+                self._think(b, now)
             if getattr(self.data, "is_replay", False):
                 self.store.set("replay_pos", now.isoformat())  # so a restart carries on from here
             minute = now.replace(second=0, microsecond=0)
@@ -248,6 +252,49 @@ class Engine:
             bot.last_action = f"Signal ({sig.reason}) but no good contract found"
             return
         self.open(bot, plan, sig.reason, p, now)
+
+    def _think(self, bot: Bot, now: datetime, msg: str = "", kind: str = "info"):
+        """Add a line to the bot's own log when what it is doing changes."""
+        ts = now.strftime("%H:%M")
+        if msg:
+            bot.thoughts.appendleft({"ts": ts, "msg": msg, "kind": kind})
+            return
+        status, action = bot.status, bot.last_action
+        if action and action != bot._seen[1]:
+            k = "open" if action.startswith("Opened") else ("win" if "+$" in action else "loss") if action.startswith("Closed") else "info"
+            bot.thoughts.appendleft({"ts": ts, "msg": action, "kind": k})
+        elif status != bot._seen[0] and status not in ("In trade",):
+            bot.thoughts.appendleft({"ts": ts, "msg": status, "kind": "status"})
+        bot._seen = (status, action, bot._seen[2])
+
+    def _room_safe(self, bot: Bot) -> dict | None:
+        try:
+            return self.room(bot)
+        except Exception as e:
+            log.warning("room view for %s failed: %s", bot.name, e)
+            return None
+
+    def room(self, bot: Bot) -> dict:
+        """What the trading-room screens show: the chart with the bot's indicators and its checklist."""
+        bars = self.data.bars(bot.symbol)
+        name = bot.position.strategy if bot.position else bot.strategy_name
+        p = bot.params(name)
+        ctx = Context(self.data.now(), bot.symbol, bars, self.data.last_price(bot.symbol), self.data, p)
+        n = 120
+        closes = ctx.closes
+        fast, slow = p.get("ema_fast", 9), p.get("ema_slow", 21)
+        chart = {"close": [round(x, 2) for x in closes[-n:]],
+                 "ema_fast": [round(x, 2) for x in ctx.ema(fast)[-n:]],
+                 "ema_slow": [round(x, 2) for x in ctx.ema(slow)[-n:]],
+                 "vwap": [round(x, 2) for x in ctx.vwap()[-n:]],
+                 "fast": fast, "slow": slow}
+        scan = bot.strategy(name).scan(ctx) if closes else {"looking_for": "", "side": None, "checks": [], "ready": 0}
+        if bot.status == "Scanning" and scan["checks"]:
+            miss = next((c["t"] for c in scan["checks"] if not c["ok"]), "")
+            if miss and re.sub(r"[\d.]+", "#", miss) != re.sub(r"[\d.]+", "#", bot._seen[2]):
+                bot.thoughts.appendleft({"ts": self.data.now().strftime("%H:%M"), "msg": f"waiting for: {miss}", "kind": "scan"})
+            bot._seen = (bot._seen[0], bot._seen[1], miss)
+        return {"chart": chart, "scan": scan, "thoughts": list(bot.thoughts)[:14]}
 
     # ---------------------------------------------------------------- orders
     def open(self, bot: Bot, plan, reason: str, p: dict, now: datetime):
@@ -461,7 +508,8 @@ class Engine:
                     pos = {"description": ps.description, "qty": ps.qty, "kind": ps.kind, "direction": ps.direction,
                            "entry": ps.entry_price, "mark": ps.mark, "unrealized": round(ps.unrealized, 2),
                            "return_pct": round(ps.return_pct * 100, 1), "opened_at": ps.opened_at.isoformat(),
-                           "reason": ps.meta.get("entry_reason", "")}
+                           "reason": ps.meta.get("entry_reason", ""),
+                           "underlying_at_entry": ps.meta.get("underlying_at_entry")}
                 bots.append({
                     "id": b.id, "name": b.name, "symbol": b.symbol, "price": round(self.data.last_price(b.symbol), 2),
                     "strategy": b.strategy_name, "strategy_label": STRATEGIES[b.strategy_name].label,
@@ -476,6 +524,10 @@ class Engine:
                     "trades_today": b.trades_today,
                     "auto": self.auto_progress(b, trades),
                     "last_trade": ({"id": bt[0]["id"], "pnl": bt[0]["pnl"]} if bt else None),
+                    "recent": [{"pnl": t["pnl"], "desc": t["description"], "qty": t["qty"], "dir": t["direction"],
+                                "closed_at": t["closed_at"], "reason": t["exit_reason"]}
+                               for t in bt[:5]],
+                    "room": self._room_safe(b),
                 })
             board = {}
             for t in trades:

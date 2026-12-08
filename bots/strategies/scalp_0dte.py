@@ -21,6 +21,32 @@ class Scalp0DTE(Strategy):
         "entry_start": "09:45", "entry_end": "15:00", "skip_lunch": True,
     }
 
+    looking_for = "opening-range breakout on volume, or a pullback in the trend"
+
+    def checks(self, ctx: Context, side: str):
+        p = ctx.p
+        bull = side == "bull"
+        n = p["opening_range_minutes"]
+        c, vw = ctx.closes[-1], ctx.vwap()[-1]
+        out = []
+        if len(ctx.bars) > n:
+            orb = ctx.bars[:n]
+            lvl = max(b["h"] for b in orb) if bull else min(b["l"] for b in orb)
+            out.append((f"break of opening-range {'high' if bull else 'low'} {lvl:.2f}", c > lvl if bull else c < lvl))
+        else:
+            out.append((f"opening range ({n} min) still forming", False))
+        sv = ctx.volume_surge()
+        r = ctx.rsi(p["rsi_len"])[-1]
+        out += [
+            (f"volume {sv:.1f}x avg (need {p['min_volume_surge']}x)", sv >= p["min_volume_surge"]),
+            (f"price {'above' if bull else 'below'} VWAP {vw:.2f}", c > vw if bull else c < vw),
+            (f"RSI {r:.0f} turning {'up from' if bull else 'down from'} {p['pullback_rsi_low'] if bull else p['pullback_rsi_high']}",
+             (r >= p["pullback_rsi_low"]) if bull else (r <= p["pullback_rsi_high"])),
+            (f"trend {'up' if bull else 'down'}", ctx.trend(30, 5) == (1 if bull else -1) or not p["need_trend"]),
+            ("outside lunch hour", not ctx.lunch()),
+        ]
+        return out
+
     def entry(self, ctx: Context):
         p = ctx.p
         n = p["opening_range_minutes"]

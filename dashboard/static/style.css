@@ -187,3 +187,16 @@ a.btn{text-decoration:none;display:inline-block}
 .algrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}@media(max-width:600px){.algrid{grid-template-columns:1fr}}
 .stratnote.auto{color:var(--accent)}
 .autoreview{font-size:11.5px;color:var(--muted);margin:-2px 0 6px}.autoreview.bad{color:var(--warn)}
+
+/* trading room (room3d.js) */
+.city.inroom .labels3d,.city.inroom .ticker3d,.city.inroom .hint3d{display:none}
+.city.inroom{cursor:default}
+.roomhud{position:absolute;inset:0;pointer-events:none}
+.roomhud .rh-top{position:absolute;left:12px;right:12px;top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.roomhud .btn{pointer-events:auto;background:rgba(10,8,46,.85);border:1.5px solid #7f8cff;color:#e7ecff;box-shadow:0 0 12px rgba(127,140,255,.35)}
+.roomhud .btn:hover{border-color:#3ad7ff;box-shadow:0 0 14px #3ad7ff}
+.roomhud .rh-title{flex:1;min-width:200px;background:rgba(10,8,46,.7);border-radius:8px;padding:6px 12px;font-size:13px;color:#c9d2ff;backdrop-filter:blur(4px)}
+.roomhud .rh-name{color:#fff;font-size:15px;letter-spacing:.04em;text-transform:uppercase}
+.roomhud .rh-nav{display:flex;gap:6px}
+.roomhud .rh-hint{position:absolute;right:14px;bottom:10px;font-size:11px;color:#8f97d8}
+.citylegend b.room{color:#3ad7ff}
