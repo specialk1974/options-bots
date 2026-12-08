@@ -75,6 +75,7 @@ class Engine:
         self.last_equity_minute = None
         self.running = True
         self.error = ""
+        self.alerts = None  # phone alerts (bots/alerts.py), set by run.py
 
     # ---------------------------------------------------------------- accounting
     def realized(self, bot_id: str | None = None) -> float:
@@ -86,6 +87,17 @@ class Engine:
     def bot_day_pnl(self, bot: Bot) -> float:
         r = sum(t["pnl"] for t in self._trades_on(self.data.now().date()) if t["bot_id"] == bot.id)
         return r + (bot.position.unrealized if bot.position else 0.0)
+
+    def data_day_pnl(self) -> float:
+        """Whole account's profit or loss today, open trades included."""
+        return sum(self.bot_day_pnl(b) for b in self.bots)
+
+    def _alert(self, fn: str, *args):
+        if self.alerts:
+            try:
+                getattr(self.alerts, fn)(*args)
+            except Exception as e:
+                log.warning("alert failed: %s", e)
 
     def starting_balance(self) -> float:
         return float(self.cfg.get("starting_balance", sum(b.allocation for b in self.bots)))
@@ -100,6 +112,8 @@ class Engine:
         ts = self.data.now()
         self.events.appendleft({"ts": ts.isoformat(), "bot": bot.name if bot else "System", "msg": msg, "level": level})
         log.info("[%s] %s", bot.name if bot else "System", msg)
+        if level == "warn":
+            self._alert("warning", bot.name if bot else "Options Bots", msg)
 
     def save_bot_settings(self):
         self.store.set("bots", {b.id: {"strategy": b.strategy_name, "paused": b.paused} for b in self.bots})
@@ -261,6 +275,7 @@ class Engine:
         verb = f"@ ${price:.2f} debit" if plan.kind == "long_option" else f"for ${price:.2f} credit"
         bot.last_action = f"Opened {qty}x {plan.description} {verb}"
         self.note(bot, f"OPEN {qty}x {plan.description} {verb}. Why: {reason}")
+        self._alert("trade_opened", bot, pos, reason)
 
     def close(self, bot: Bot, reason: str, settle_price: float | None = None):
         pos = bot.position
@@ -287,6 +302,7 @@ class Engine:
         bot.last_action = f"Closed {pos.description}: {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} ({reason})"
         self.note(bot, f"CLOSE {pos.description} {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f}. Why: {reason}",
                   "win" if pnl >= 0 else "loss")
+        self._alert("trade_closed", bot, pos, pnl, reason, px, now)
 
     def _fix_duplicate_strategies(self, cfg: dict):
         """One-time repair (v1.7): a bot that was switched to the same strategy as another bot on the
