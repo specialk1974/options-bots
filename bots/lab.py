@@ -93,14 +93,14 @@ class Lab:
     def start(self, bot_id: str, n_days: int, setups: list[dict]) -> dict:
         if bot_id not in self.engine.by_id:
             raise ValueError("no such bot")
-        if not 1 <= len(setups) <= 2:
-            raise ValueError("send one or two setups")
+        if not 1 <= len(setups) <= 3:
+            raise ValueError("send one to three setups")
         n_days = max(5, min(int(n_days), 260))
         clean = []
         for i, s in enumerate(setups):
             if s.get("strategy") not in STRATEGIES:
                 raise ValueError(f"unknown strategy {s.get('strategy')}")
-            clean.append({"label": s.get("label") or "AB"[i], "strategy": s["strategy"],
+            clean.append({"label": s.get("label") or "ABC"[i], "strategy": s["strategy"],
                           "settings": BT.clean_settings(s.get("settings") or {})})
         with self.lock:
             if self.job.get("state") == "running":

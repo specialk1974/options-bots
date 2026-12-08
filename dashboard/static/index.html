@@ -185,14 +185,16 @@
       <label>Bot <select id="labBot"></select></label>
       <label>Test on the last <select id="labDays"><option value="20">1 month</option><option value="60" selected>3 months</option><option value="125">6 months</option><option value="250">12 months</option></select></label>
       <label class="sw"><input type="checkbox" id="labCompare" checked><span></span> Compare with setup B</label>
+      <label class="sw"><input type="checkbox" id="labCompareC"><span></span> Add setup C</label>
       <button class="btn go" id="labRun">Run backtest</button>
       <button class="btn" id="labStop" hidden>Stop</button>
     </div>
     <div class="labprog" id="labProg" hidden><div class="updbar"><i id="labBar"></i></div><div class="muted" id="labMsg"></div></div>
   </section>
-  <section class="setups">
+  <section class="setups" id="setups">
     <div class="panel setup" id="setupA"></div>
     <div class="panel setup" id="setupB"></div>
+    <div class="panel setup" id="setupC"></div>
   </section>
   <section class="panel" id="labResults" hidden>
     <div class="phead"><h2>Results</h2><span class="muted" id="labSource"></span></div>
