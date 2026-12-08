@@ -152,9 +152,12 @@ class SessionRecorder:
             "by_exit_reason": {k: {"count": len(v), "pnl": round(sum(t["pnl"] for t in v), 2)} for k, v in by_exit.items()},
             "by_entry_hour_new_york": {k: stats(v) for k, v in sorted(by_hour.items())},
             "by_direction": {k: stats(v) for k, v in by_dir.items()},
+            "auto_switches": [x for x in (e.store.get("auto_switch_log", []) or [])
+                              if x.get("ts", "") >= (min(market_times) if market_times else "9999")][::-1],
             "settings": {
                 "starting_balance": e.starting_balance(),
                 "risk": {k: getattr(e.risk.s, k) for k in ("kill_switch_enabled", "loss_cap_enabled", "max_daily_loss", "per_bot_max_daily_loss")},
+                "auto_switch": e.auto.to_dict() if getattr(e, "auto", None) else None,
                 "bots": [{"name": b.name, "symbol": b.symbol, "strategy": b.strategy_name, "allocation": b.allocation,
                           "paused": b.paused, "params": b.params()} for b in e.bots],
             },
@@ -205,6 +208,10 @@ class SessionRecorder:
         lines += ["", "## Calls vs puts", "", "| Direction | Trades | Win rate | P&L |", "|---|---|---|---|"]
         for k, s in r["by_direction"].items():
             lines.append(f"| {k} | {s['trades']} | {pct(s['win_rate'])} | {money(s['pnl'])} |")
+        if r.get("auto_switches"):
+            lines += ["", "## Automatic strategy switches", "", "| When | Bot | From | To | Why | Picked because |", "|---|---|---|---|---|---|"]
+            for x in r["auto_switches"]:
+                lines.append(f"| {x['ts'][:16]} | {x['bot']} | {x['from']} | {x['to']} | {x['why']} | {x['pick']} |")
         lines += ["", "_Full numbers, settings and every trade are in session.json and trades.csv in this folder._", ""]
         return "\n".join(lines)
 

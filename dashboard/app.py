@@ -200,6 +200,18 @@ def create_app(engine, updater=None, restart=None, alerts=None) -> FastAPI:
         engine.note(None, "Kill switch reset. Bots may trade again.")
         return {"ok": True}
 
+    @app.post("/api/autoswitch")
+    def autoswitch(body: dict = Body(...)):
+        try:
+            engine.update_auto_switch(body)
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, f"bad value: {e}")
+        return {"ok": True, "settings": engine.auto.to_dict()}
+
+    @app.get("/api/autoswitch/log")
+    def autoswitch_log():
+        return engine.store.get("auto_switch_log", []) or []
+
     @app.post("/api/risk")
     def risk(body: dict = Body(...)):
         engine.update_risk(body)

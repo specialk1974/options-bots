@@ -41,6 +41,19 @@ risk:
     close_positions_when_hit: true
 
 # ---------------------------------------------------------------
+#  Auto-switch: when a bot's strategy keeps losing, move it to the
+#  strategy doing best on its ticker and keep it trading.
+#  (also changeable on the dashboard under "Auto-switch strategies")
+# ---------------------------------------------------------------
+auto_switch:
+  enabled: true
+  review_trades: 20          # judge a strategy after this many of the bot's trades on it
+  min_win_rate: 45           # % - below this it's underperforming...
+  min_profit_factor: 1.0     # ...or if money won / money lost is below this (under 1.0 = losing money)
+  compare_trades: 30         # score each other strategy on its last 30 trades on the same ticker
+  min_compare_trades: 10     # a strategy needs 10 trades on the ticker to count as proven
+
+# ---------------------------------------------------------------
 #  The five bots. strategy can be: scalp_0dte, credit_spread, momentum
 #  (you can also switch strategies from the dashboard dropdowns)
 # ---------------------------------------------------------------
