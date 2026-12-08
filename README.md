@@ -83,6 +83,12 @@ All numbers are in `config.yaml` under `strategy_defaults`.
 Turn them on in `config.yaml` (`risk:`) or with the toggles at the bottom of the
 dashboard.
 
+## Run it 24/7 on a cloud server
+
+To keep the bots running when your PC sleeps or restarts, put them on a small cloud
+server (about US$6 a month). The dashboard gets its own `https://` address with a
+login. Step-by-step guide: [deploy/CLOUD.md](deploy/CLOUD.md).
+
 ## Other commands
 
 - `python run.py --reset`  wipe the trade history for the current mode and start over
@@ -99,6 +105,7 @@ bots/risk.py           kill switch + daily loss cap
 bots/broker.py         paper fills (and optional Alpaca paper orders)
 bots/data.py           demo data and Alpaca market data
 dashboard/             the web dashboard
+Dockerfile, docker-compose.yml, deploy/   cloud server setup (deploy/CLOUD.md)
 ```
 
 These strategies are simple, rule-based starting points, not proven money makers.

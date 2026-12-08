@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+import base64
+import os
+import secrets
+
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 STATIC = Path(__file__).parent / "static"
@@ -14,6 +18,11 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
     from bots.version import VERSION
 
     app = FastAPI(title="Options Bots")
+    add_login(app, os.environ.get("OPTIONSBOTS_USER", "admin"), os.environ.get("OPTIONSBOTS_PASSWORD", ""))
+
+    @app.get("/healthz")
+    def healthz():
+        return PlainTextResponse("ok")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     def bot_or_404(bot_id: str):
@@ -185,3 +194,26 @@ def create_app(engine, updater=None, restart=None) -> FastAPI:
         return {"ok": True}
 
     return app
+
+
+def add_login(app: FastAPI, user: str, password: str):
+    """Ask for a username and password before showing anything (used on a cloud server).
+    Off when no password is set, which is the normal case on your own PC."""
+    if not password:
+        return
+    want_user, want_pw = user.encode(), password.encode()
+
+    @app.middleware("http")
+    async def login(request: Request, call_next):
+        if request.url.path == "/healthz":
+            return await call_next(request)
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("basic "):
+            try:
+                u, _, p = base64.b64decode(auth[6:]).partition(b":")
+                if secrets.compare_digest(u, want_user) & secrets.compare_digest(p, want_pw):
+                    return await call_next(request)
+            except Exception:
+                pass
+        return Response("Login required", status_code=401,
+                        headers={"WWW-Authenticate": 'Basic realm="Options Bots", charset="UTF-8"'})

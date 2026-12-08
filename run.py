@@ -7,6 +7,8 @@ Options:  --demo / --live   override the mode
           --reset           wipe trade history for the chosen mode and start fresh
           --no-browser      don't open any window (headless, for servers)
           --browser         open the dashboard in your web browser instead of its own window
+          --server          cloud server mode (see deploy/CLOUD.md): no window, restarts are handled
+                            by Docker, and the dashboard needs OPTIONSBOTS_PASSWORD
 """
 from __future__ import annotations
 
@@ -133,11 +135,17 @@ def finish_session():
         SESSION.finish()
 
 
+SERVER = os.environ.get("OPTIONSBOTS_SERVER", "") not in ("", "0", "false")
+
+
 def restart(exit_only: bool = False, exe: str | None = None):
     """Start a fresh copy of the app (unless exit_only) and quit this one.
-    exe: start a different copy of the app instead (used after moving it to the Desktop)."""
+    exe: start a different copy of the app instead (used after moving it to the Desktop).
+    On a server Docker starts the fresh copy, so this copy only quits."""
     logging.getLogger("app").info("restarting")
     finish_session()
+    if SERVER:
+        exit_only, exe = True, None
     if not exit_only:
         cmd = [exe] if exe else ([sys.executable] if FROZEN else [sys.executable, str(RES / "run.py")])
         threading.Timer(1.0, lambda: subprocess.Popen(cmd, env=fresh_env())).start()
@@ -160,7 +168,14 @@ def main():
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--browser", action="store_true")
+    ap.add_argument("--server", action="store_true")
     args = ap.parse_args()
+    global SERVER
+    if args.server:
+        SERVER = True
+        os.environ["OPTIONSBOTS_SERVER"] = "1"
+    if SERVER:
+        args.no_browser = True
 
     handlers = [logging.FileHandler(HOME / "bots.log")]
     if sys.stderr:  # the windowed .exe has no console
@@ -169,16 +184,20 @@ def main():
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     load_env()
     cfg = load_config()
-    host = cfg.get("dashboard", {}).get("host", "127.0.0.1")
-    port = int(cfg.get("dashboard", {}).get("port", 8000))
+    host = os.environ.get("OPTIONSBOTS_HOST") or cfg.get("dashboard", {}).get("host", "127.0.0.1")
+    port = int(os.environ.get("OPTIONSBOTS_PORT") or cfg.get("dashboard", {}).get("port", 8000))
     url = f"http://{host}:{port}"
+    if host not in ("127.0.0.1", "localhost", "::1") and not os.environ.get("OPTIONSBOTS_PASSWORD"):
+        sys.exit("Refusing to open the dashboard to the network without a password. "
+                 "Set OPTIONSBOTS_PASSWORD (deploy/setup.sh does this for you).")
+    check_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
 
     # Already running? Just open the dashboard.
     for _ in range(40):  # after a restart/update the old copy needs a moment to close
-        if not port_in_use(host, port) or not os.environ.get("OPTIONSBOTS_RESTARTED"):
+        if not port_in_use(check_host, port) or not os.environ.get("OPTIONSBOTS_RESTARTED"):
             break
         threading.Event().wait(0.25)
-    if port_in_use(host, port):
+    if port_in_use(check_host, port):
         print("Options Bots is already running. Opening the dashboard.")
         if not args.no_browser:
             webbrowser.open(url)
@@ -243,7 +262,7 @@ def main():
     web = threading.Thread(target=server.run, daemon=True, name="web")
     web.start()
     for _ in range(100):
-        if port_in_use(host, port):
+        if port_in_use(check_host, port):
             break
         threading.Event().wait(0.1)
     print(f"\n  Options Bots v{VERSION} ({mode} mode)\n  Dashboard: {url}\n")

@@ -1,0 +1,33 @@
+# Cloud server setup: the bots (not reachable from the internet directly) plus Caddy,
+# which gets a free HTTPS certificate and passes your browser through to the dashboard.
+# deploy/setup.sh writes the .env file this reads. See deploy/CLOUD.md.
+services:
+  bots:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data-server:/data          # settings, keys, trade history, session reports
+    expose:
+      - "8000"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [bots]
+    environment:
+      DOMAIN: ${DOMAIN:?run deploy/setup.sh first}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
