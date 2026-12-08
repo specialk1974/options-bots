@@ -88,6 +88,19 @@
     </div>
   </section>
   <section class="panel safety">
+    <div class="phead"><h2>Auto-switch strategies</h2><span class="muted">when a bot's strategy keeps losing, it moves to the strategy doing best on its ticker and keeps trading</span></div>
+    <div class="safegrid">
+      <label class="sw"><input type="checkbox" id="asEnabled"><span></span> Auto-switch on</label>
+      <label title="How many of a bot's trades on a strategy before it's judged">Judge after <input type="number" id="asReview" min="5" step="1"> trades</label>
+      <label title="Below this win rate the strategy is underperforming">Min win rate <input type="number" id="asWin" min="0" max="100" step="1">%</label>
+      <label title="Money won divided by money lost. Below 1.0 means it loses money overall">Min profit factor <input type="number" id="asPf" min="0" step="0.1"></label>
+      <label title="Each other strategy is scored on this many of its most recent trades on the ticker">Score others on last <input type="number" id="asCompare" min="5" step="1"> trades</label>
+      <label title="A strategy needs this many trades on the ticker before it counts as proven">Proven after <input type="number" id="asProven" min="1" step="1"> trades</label>
+      <button class="btn" id="saveAuto">Save</button>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table class="tbl" id="switchLog"><thead><tr><th>When (NY)</th><th>Bot</th><th>Switch</th><th>Why</th><th>Picked because</th></tr></thead><tbody></tbody></table></div>
+  </section>
+  <section class="panel safety">
     <div class="phead"><h2>App settings</h2><span class="muted" id="verInfo"></span></div>
     <div class="safegrid">
       <label>Market data <select id="setMode" style="width:auto;margin-left:6px">

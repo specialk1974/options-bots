@@ -9,6 +9,7 @@ import traceback
 from collections import deque
 from datetime import datetime, timedelta
 
+from . import autoswitch as AS
 from .models import Leg, Position
 from .risk import RiskManager
 from .store import Store
@@ -28,6 +29,9 @@ class Bot:
         self.default_strategy = cfg["strategy"]
         self.strategy_name = saved.get("strategy", cfg["strategy"])
         self.paused = saved.get("paused", not cfg.get("enabled", True))
+        self.strategy_since = saved.get("strategy_since")  # when it was put on its current strategy (None = always)
+        self.last_switch = saved.get("last_switch")        # the most recent automatic switch, for the dashboard
+        self.reviewed_at = saved.get("reviewed_at", 0)     # trades on this strategy when it was last kept despite failing
         self.overrides = cfg.get("overrides", {}) or {}
         self.strategy_defaults = strategy_defaults
         self.position: Position | None = None
@@ -66,6 +70,7 @@ class Engine:
         self.bots = [Bot(b, sd, saved.get(b["id"], {})) for b in cfg["bots"]]
         self.by_id = {b.id: b for b in self.bots}
         self._fix_duplicate_strategies(cfg)
+        self.auto = AS.AutoSwitchSettings.build(cfg.get("auto_switch"), store.get("auto_switch"))
         for bot_id, pos in store.positions().items():
             if bot_id in self.by_id:
                 self.by_id[bot_id].position = pos
@@ -102,7 +107,8 @@ class Engine:
         log.info("[%s] %s", bot.name if bot else "System", msg)
 
     def save_bot_settings(self):
-        self.store.set("bots", {b.id: {"strategy": b.strategy_name, "paused": b.paused} for b in self.bots})
+        self.store.set("bots", {b.id: {"strategy": b.strategy_name, "paused": b.paused, "strategy_since": b.strategy_since,
+                                       "last_switch": b.last_switch, "reviewed_at": b.reviewed_at} for b in self.bots})
 
     def save_risk(self):
         s = self.risk.s
@@ -287,6 +293,71 @@ class Engine:
         bot.last_action = f"Closed {pos.description}: {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f} ({reason})"
         self.note(bot, f"CLOSE {pos.description} {'+' if pnl >= 0 else '-'}${abs(pnl):,.2f}. Why: {reason}",
                   "win" if pnl >= 0 else "loss")
+        try:
+            self.auto_review(bot)
+        except Exception as e:
+            log.error("auto-switch review failed for %s: %s\n%s", bot.name, e, traceback.format_exc())
+
+    # ---------------------------------------------------------------- auto-switch
+    def auto_review(self, bot: Bot):
+        """After a trade closes: if the bot's strategy is underperforming, switch it to the best one
+        for its ticker and keep it running. See bots/autoswitch.py for the rules."""
+        if not self.auto.enabled or bot.position:
+            return
+        trades = self.store.trades()
+        run = AS.current_run(trades, bot.id, bot.strategy_name, bot.strategy_since)
+        if len(run) < self.auto.review_trades or len(run) < bot.reviewed_at + self.auto.review_trades:
+            return
+        bad, cur, why = AS.review(self.auto, run)
+        if not bad:
+            return
+        old = bot.strategy_name
+        name, best, how = AS.pick_best(self.auto, trades, bot.symbol, old, cur, list(STRATEGIES))
+        old_label = STRATEGIES[old].label
+        if not name:
+            bot.reviewed_at = len(run)
+            self.save_bot_settings()
+            self.note(bot, f"{old_label} is underperforming ({why} over its last {cur['trades']} trades) but {how}, "
+                           f"so it stays on it. Checking again after {self.auto.review_trades} more trades.", "warn")
+            return
+        if how == "best":
+            pick = (f"{STRATEGIES[name].label} is the best on {bot.symbol}: {best['win_rate']:.0f}% win rate, "
+                    f"profit factor {AS.fmt_pf(best['profit_factor'])}, {'+' if best['per_trade'] >= 0 else '-'}${abs(best['per_trade']):,.2f} a trade over {best['trades']} trades")
+        else:
+            pick = (f"no other strategy has a track record on {bot.symbol} yet, so it's trying "
+                    f"{STRATEGIES[name].label} ({best['trades']} trades so far)")
+        now = self.data.now()
+        bot.strategy_name = name
+        bot.strategy_since = now.isoformat()
+        bot.reviewed_at = 0
+        bot.last_switch = {"ts": now.isoformat(), "from": old, "to": name, "how": how,
+                           "why": f"{why} over its last {cur['trades']} trades ({'+' if cur['pnl'] >= 0 else '-'}${abs(cur['pnl']):,.2f})",
+                           "pick": pick}
+        log_ = self.store.get("auto_switch_log", []) or []
+        log_.insert(0, {"bot_id": bot.id, "bot": bot.name, **bot.last_switch})
+        self.store.set("auto_switch_log", log_[:100])
+        self.save_bot_settings()
+        bot.last_action = f"Auto-switched {old_label} -> {STRATEGIES[name].label}"
+        self.note(bot, f"AUTO-SWITCH {old_label} -> {STRATEGIES[name].label}. Why: {bot.last_switch['why']}. "
+                       f"{pick[0].upper() + pick[1:]}. Still trading.", "warn")
+
+    def update_auto_switch(self, changes: dict):
+        with self.lock:
+            done = self.auto.update(changes)
+            self.store.set("auto_switch", self.auto.to_dict())
+            if done:
+                self.note(None, "Auto-switch settings changed: " + ", ".join(f"{k}={v}" for k, v in done.items()))
+            for b in self.bots:  # apply the new rules straight away
+                self.auto_review(b)
+
+    def auto_progress(self, bot: Bot, trades: list[dict]) -> dict:
+        run = AS.current_run(trades, bot.id, bot.strategy_name, bot.strategy_since)
+        bad, st, why = AS.review(self.auto, run)
+        window = AS.stats(run[: self.auto.review_trades])
+        pf = window["profit_factor"]
+        return {"trades": len(run), "needed": self.auto.review_trades + bot.reviewed_at,
+                "win_rate": window["win_rate"], "profit_factor": None if pf == float("inf") else round(pf, 2),
+                "failing": bad, "why": why, "last_switch": bot.last_switch}
 
     def _fix_duplicate_strategies(self, cfg: dict):
         """One-time repair (v1.7): a bot that was switched to the same strategy as another bot on the
@@ -313,7 +384,10 @@ class Engine:
         with self.lock:
             bot = self.by_id[bot_id]
             old = bot.strategy_name
-            bot.strategy_name = name
+            if name != old:
+                bot.strategy_name = name
+                bot.strategy_since = self.data.now().isoformat()  # judged fresh from here
+                bot.reviewed_at = 0
             self.save_bot_settings()
             self.note(bot, f"Strategy switched {STRATEGIES[old].label} -> {STRATEGIES[name].label}"
                            + (" (open trade keeps its original rules)" if bot.position else ""))
@@ -384,6 +458,7 @@ class Engine:
                     "strategy_trades": len(strat_bt),
                     "strategy_win_rate": round(100 * sum(1 for t in strat_bt if t["pnl"] > 0) / len(strat_bt), 1) if strat_bt else None,
                     "trades_today": b.trades_today,
+                    "auto": self.auto_progress(b, trades),
                     "last_trade": ({"id": bt[0]["id"], "pnl": bt[0]["pnl"]} if bt else None),
                 })
             board = {}
@@ -420,7 +495,7 @@ class Engine:
                 "total_pnl": round(self.equity() - self.starting_balance(), 2),
                 "trades": len(trades), "win_rate": round(100 * all_wins / len(trades), 1) if trades else None,
                 "open_positions": sum(1 for b in self.bots if b.position),
-                "risk": dict(vars(self.risk.s)), "bots": bots, "leaderboard": leaderboard,
+                "risk": dict(vars(self.risk.s)), "auto_switch": self.auto.to_dict(), "bots": bots, "leaderboard": leaderboard,
                 "strategies": [{"name": k, "label": v.label} for k, v in STRATEGIES.items()],
                 "events": list(self.events)[:60], "error": self.error,
                 "prices": {sym: [round(b["c"], 2) for b in self.data.bars(sym)[-180:]]
