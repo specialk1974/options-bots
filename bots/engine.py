@@ -36,6 +36,7 @@ class Bot:
         self.reviewed_at = saved.get("reviewed_at", 0)     # trades on this strategy when it was last kept despite failing
         self.overrides = cfg.get("overrides", {}) or {}
         self.lab_settings = saved.get("lab_settings", {}) or {}   # {strategy: {setting: value}} from the Backtest Lab
+        self.my_settings = saved.get("my_settings", {}) or {}     # {strategy: {setting: value}} from the bot's ⚙ Settings box
         self.strategy_defaults = strategy_defaults
         self.position: Position | None = None
         self.status = "Starting"
@@ -54,6 +55,13 @@ class Bot:
         return self._strats[name]
 
     def params(self, name: str | None = None) -> dict:
+        name = name or self.strategy_name
+        p = self.base_params(name)
+        p.update(self.my_settings.get(name, {}) or {})   # changed in the bot's ⚙ Settings box
+        return p
+
+    def base_params(self, name: str | None = None) -> dict:
+        """Settings without the ⚙ Settings box changes (what "Reset" goes back to)."""
         name = name or self.strategy_name
         p = dict(COMMON_DEFAULTS)
         p.update(STRATEGIES[name].defaults)
@@ -130,7 +138,7 @@ class Engine:
     def save_bot_settings(self):
         self.store.set("bots", {b.id: {"strategy": b.strategy_name, "paused": b.paused, "strategy_since": b.strategy_since,
                                        "last_switch": b.last_switch, "reviewed_at": b.reviewed_at,
-                                       "lab_settings": b.lab_settings} for b in self.bots})
+                                       "lab_settings": b.lab_settings, "my_settings": b.my_settings} for b in self.bots})
 
     def save_risk(self):
         s = self.risk.s
@@ -464,6 +472,11 @@ class Engine:
             bot = self.by_id[bot_id]
             if clean:
                 bot.lab_settings[strategy] = clean
+                mine = bot.my_settings.get(strategy) or {}
+                for k in clean:          # what the lab just applied wins over older ⚙ Settings changes
+                    mine.pop(k, None)
+                if not mine:
+                    bot.my_settings.pop(strategy, None)
             else:
                 bot.lab_settings.pop(strategy, None)
             self.save_bot_settings()
@@ -471,6 +484,49 @@ class Engine:
                 self.set_strategy(bot_id, strategy)
             what = ", ".join(f"{k}={v}" for k, v in clean.items()) or "back to the usual settings"
             self.note(bot, f"Backtest Lab setup applied to {STRATEGIES[strategy].label}: {what}")
+
+    def bot_settings(self, bot_id: str) -> dict:
+        from . import limits
+        with self.lock:
+            bot = self.by_id[bot_id]
+            p = bot.params()
+            return {"bot_id": bot.id, "name": bot.name, "strategy": bot.strategy_name,
+                    "strategy_label": STRATEGIES[bot.strategy_name].label, "trades_today": bot.trades_today,
+                    "losses_today": bot.losses_today, "values": limits.view(p),
+                    "defaults": limits.view(bot.base_params()),
+                    "changed": sorted((bot.my_settings.get(bot.strategy_name) or {}).keys())}
+
+    def set_bot_settings(self, bot_id: str, settings: dict, all_bots: bool = False):
+        """Save ⚙ Settings box changes for the bot's current strategy. all_bots also copies its daily limits
+        (max trades, losing-trade limit, wait, entry times) to every other bot's current strategy.
+        Empty settings = back to the usual settings. Takes effect on the bot's next check."""
+        from . import limits
+        clean = limits.clean(settings)
+        with self.lock:
+            src = self.by_id[bot_id]
+            src_base = src.base_params()
+            # what other bots take: the daily limits changed on this bot (ones left at usual go back to usual there too)
+            shared = {k: clean[k] for k in limits.SHARED if k in clean and clean[k] != src_base.get(k)}
+            for bot in (self.bots if all_bots else [src]):
+                name = bot.strategy_name
+                base = bot.base_params(name)
+                if bot is src:
+                    want = clean
+                else:  # other bots only take the daily limits; profit/stop numbers mean different things per strategy
+                    want = {k: v for k, v in (bot.my_settings.get(name) or {}).items() if k not in limits.SHARED}
+                    want.update(shared)
+                keys = limits.fields_for(base)
+                mine = {k: v for k, v in want.items() if k in keys and base.get(k) != v}
+                if mine == (bot.my_settings.get(name) or {}) and bot is not src:
+                    continue
+                if mine:
+                    bot.my_settings[name] = mine
+                else:
+                    bot.my_settings.pop(name, None)
+                what = ", ".join(f"{limits.FIELDS[k][3].split(' (')[0].lower()} {limits.show(k, v)}" for k, v in mine.items())
+                self.note(bot, f"Settings for {STRATEGIES[name].label} changed: {what}" if what
+                          else f"Settings for {STRATEGIES[name].label} back to normal")
+            self.save_bot_settings()
 
     def set_paused(self, bot_id: str, paused: bool):
         with self.lock:
