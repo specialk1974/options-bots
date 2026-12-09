@@ -129,7 +129,9 @@ class Lab:
             days, source = self.history(j["symbol"], j["days"], status=lambda m: self._set(message=m))
             self._set(source=source, first_day=days[0][0].isoformat(), last_day=days[-1][0].isoformat(),
                       trading_days=len(days))
-            saved_lab = self.engine.by_id[j["bot_id"]].lab_settings
+            b = self.engine.by_id[j["bot_id"]]
+            saved_lab = {n: {**(b.lab_settings.get(n) or {}), **(b.my_settings.get(n) or {})}  # test what the bot really uses
+                         for n in set(b.lab_settings) | set(b.my_settings)}
             results = []
             n = len(j["setups"])
             for k, s in enumerate(j["setups"]):

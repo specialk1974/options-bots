@@ -228,3 +228,16 @@ a.btn{text-decoration:none;display:inline-block}
 @media(max-width:900px){.setups,.labres{grid-template-columns:1fr}}
 .roomhud .rh-views{position:absolute;left:12px;bottom:10px;display:flex;gap:6px}
 .roomhud .rh-views .btn{font-size:12px;padding:4px 10px}
+
+/* ---------- per-bot settings box ---------- */
+.bsbox{max-width:640px}
+.bsbox h2{margin:0 0 4px}
+.bsgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;margin:14px 0}
+@media(max-width:600px){.bsgrid{grid-template-columns:1fr}}
+.bsgrid label{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.bsgrid label.changed{border-color:var(--accent)}
+.bsgrid label>span:first-child{font-size:13px;font-weight:600}
+.bsin{display:flex;align-items:center;gap:6px}
+.bsin input{width:110px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;color-scheme:dark}
+.bsin em{font-style:normal;color:var(--muted);font-size:12px}
+.bsrow{display:flex;gap:8px;flex-wrap:wrap}

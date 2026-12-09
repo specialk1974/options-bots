@@ -76,6 +76,18 @@
     </div>
     <div class="scroll"><table class="tbl" id="sessions"><thead><tr><th>Started (Sydney)</th><th>Mode</th><th>Version</th><th>Trades</th><th>Win rate</th><th>P&amp;L</th><th>Profit factor</th><th>Max drawdown</th><th>Best bot</th><th></th></tr></thead><tbody></tbody></table></div>
   </section>
+  <div id="bsModal" class="modal" hidden><div class="mbox bsbox">
+    <button class="btn mclose" id="bsClose">Close</button>
+    <h2 id="bsTitle">Bot settings</h2>
+    <p class="muted small" id="bsSub"></p>
+    <div class="bsgrid" id="bsGrid"></div>
+    <p class="muted small">Changes apply from the bot's next check, so raising <b>Max trades per day</b> lets a bot that's done for today start trading again right away. An open trade keeps its rules. Highlighted boxes differ from the usual setting.</p>
+    <div class="row bsrow">
+      <button class="btn go" id="bsSave">Save</button>
+      <button class="btn" id="bsSaveAll" title="Copies the changed max trades, losing-trade limit, wait between trades and entry times to every bot. Take profit, stop loss and size stay per bot.">Save for all bots</button>
+      <button class="btn" id="bsReset">Back to usual settings</button>
+    </div>
+  </div></div>
   <div id="reportModal" class="modal" hidden><div class="mbox"><button class="btn mclose" id="closeReport">Close</button><div id="reportBody" class="md"></div></div></div>
 
   <section class="panel safety">

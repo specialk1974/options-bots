@@ -55,9 +55,11 @@ function renderBots(bots) {
               <div>${p.kind === "long_option" ? "Paid" : "Credit"} $${p.entry.toFixed(2)} · now $${p.mark.toFixed(2)} · <b class="${cls(p.unrealized)}">${money(p.unrealized, true)} (${p.return_pct > 0 ? "+" : ""}${p.return_pct}%)</b></div>
               <div class="muted">${esc(p.reason)}</div></div>`
           : `<div class="posbox empty">No open trade</div>`}
+      ${/^Done for today/.test(b.status || "") ? `<div class="stratnote">${b.trades_today} trades today. <a href="#" data-bset="${b.id}">Change the daily limit</a></div>` : ""}
       <div class="last">${esc(b.last_action)}</div>
       <div class="actions">
         <button class="btn small" data-pause="${b.id}" data-paused="${b.paused}">${b.paused ? "▶ Resume" : "⏸ Pause"}</button>
+        <button class="btn small" data-bset="${b.id}" title="Max trades per day, take profit, stop loss and more">⚙ Settings</button>
         ${p ? `<button class="btn small" data-close="${b.id}">Close trade</button>` : ""}
       </div>`;
   }
@@ -212,6 +214,7 @@ document.addEventListener("change", async (e) => {
 });
 document.addEventListener("click", async (e) => {
   const t = e.target;
+  if (t.dataset && t.dataset.bset) { e.preventDefault(); openBotSettings(t.dataset.bset); return; }
   if (t.dataset && t.dataset.restore) {
     e.preventDefault();
     try { await api(`/api/bots/${t.dataset.restore}/strategy`, { strategy: t.dataset.strat }); toast("Switched back"); refresh(); } catch (err) { toast(err.message); }
@@ -472,3 +475,61 @@ $("closeReport").addEventListener("click", () => ($("reportModal").hidden = true
 $("reportModal").addEventListener("click", (e) => { if (e.target.id === "reportModal") $("reportModal").hidden = true; });
 $("openSessions").addEventListener("click", async () => { try { await api("/api/sessions/open-folder", {}); } catch (err) { toast(err.message); } });
 renderSessions().catch(() => {}); setInterval(() => renderSessions().catch(() => {}), 30000);
+
+// ---------------------------------------------------------------- per-bot ⚙ Settings box
+const BS_FIELDS = {
+  max_trades_per_day: { label: "Max trades per day", step: 1 },
+  max_losses_per_day: { label: "Stop after losing trades", hint: "0 = no limit", step: 1 },
+  cooldown_minutes: { label: "Wait between trades", unit: "min", step: 1 },
+  take_profit_pct: { label: "Take profit", unit: "%", pct: true, step: 1 },
+  stop_loss_pct: { label: "Stop loss", unit: "%", pct: true, step: 1 },
+  max_hold_minutes: { label: "Close after", unit: "min", hint: "0 = no time limit", step: 5 },
+  size_pct: { label: "Money per trade", unit: "% of bot", pct: true, step: 1 },
+  risk_pct: { label: "Max loss per trade", unit: "% of bot", pct: true, step: 1 },
+  max_contracts: { label: "Max contracts", step: 1 },
+  entry_start: { label: "First entry", unit: "NY", time: true },
+  entry_end: { label: "Last entry", unit: "NY", time: true },
+};
+let bsInfo = null;
+const bsShow = (k, v) => (v === null || v === undefined ? "" : BS_FIELDS[k].pct ? +(v * 100).toFixed(2) : v);
+async function openBotSettings(id) {
+  try { bsInfo = await api(`/api/bots/${id}/settings`); } catch (err) { toast(err.message); return; }
+  renderBotSettings();
+  $("bsModal").hidden = false;
+}
+function renderBotSettings() {
+  const i = bsInfo;
+  $("bsTitle").textContent = `${i.name} settings`;
+  $("bsSub").textContent = `For its ${i.strategy_label} strategy · ${i.trades_today} trades and ${i.losses_today} losses so far today`;
+  $("bsGrid").innerHTML = Object.keys(i.values).map((k) => {
+    const f = BS_FIELDS[k], usual = bsShow(k, i.defaults[k]);
+    const changed = String(bsShow(k, i.values[k])) !== String(usual);
+    return `<label class="${changed ? "changed" : ""}"><span>${esc(f.label)}</span>
+      <span class="bsin"><input ${f.time ? 'type="time"' : `type="number" min="0" step="${f.step}"`} data-bs="${k}" value="${esc(bsShow(k, i.values[k]))}">${f.unit ? `<em>${esc(f.unit)}</em>` : ""}</span>
+      <small class="muted">usual: ${usual === "" ? "–" : esc(usual)}${f.unit && !f.time ? " " + esc(f.unit) : ""}${f.hint ? " · " + esc(f.hint) : ""}</small></label>`;
+  }).join("");
+}
+function bsCollect() {
+  const out = {};
+  document.querySelectorAll("#bsGrid [data-bs]").forEach((el) => {
+    const k = el.dataset.bs, f = BS_FIELDS[k];
+    if (el.value === "") return;
+    out[k] = f.time ? el.value : f.pct ? +el.value / 100 : +el.value;
+  });
+  return out;
+}
+async function bsSave(settings, allBots, msg) {
+  try {
+    bsInfo = await api(`/api/bots/${bsInfo.bot_id}/settings`, { settings, all_bots: allBots });
+    renderBotSettings(); toast(msg); refresh();
+  } catch (err) { toast(err.message); }
+}
+$("bsSave").addEventListener("click", () => bsSave(bsCollect(), false, "Settings saved"));
+$("bsSaveAll").addEventListener("click", () => bsSave(bsCollect(), true, "Saved for all bots"));
+$("bsReset").addEventListener("click", () => bsSave({}, false, "Back to usual settings"));
+$("bsClose").addEventListener("click", () => ($("bsModal").hidden = true));
+$("bsModal").addEventListener("click", (e) => { if (e.target.id === "bsModal") $("bsModal").hidden = true; });
+document.addEventListener("input", (e) => {
+  const k = e.target.dataset && e.target.dataset.bs;
+  if (k && bsInfo) e.target.closest("label").classList.toggle("changed", String(e.target.value) !== String(bsShow(k, bsInfo.defaults[k])));
+});

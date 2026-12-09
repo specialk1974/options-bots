@@ -175,6 +175,20 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None) -> Fas
             raise HTTPException(400, str(e))
         return {"ok": True}
 
+    @app.get("/api/bots/{bot_id}/settings")
+    def bot_settings(bot_id: str):
+        bot_or_404(bot_id)
+        return engine.bot_settings(bot_id)
+
+    @app.post("/api/bots/{bot_id}/settings")
+    def set_bot_settings(bot_id: str, body: dict = Body(...)):
+        bot_or_404(bot_id)
+        try:
+            engine.set_bot_settings(bot_id, body.get("settings") or {}, bool(body.get("all_bots")))
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        return engine.bot_settings(bot_id)
+
     @app.post("/api/bots/{bot_id}/pause")
     def pause(bot_id: str, body: dict = Body(...)):
         bot_or_404(bot_id)

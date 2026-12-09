@@ -85,6 +85,17 @@ Use the dropdown on the bot's card, or change `strategy:` in `config.yaml`. A tr
 that's already open finishes under the rules it was opened with. The **Strategy
 scoreboard** shows win rate, profit factor, P&L and score per strategy and ticker, so you can compare.
 
+## Changing a bot's limits (⚙ Settings)
+
+Each bot card has a **⚙ Settings** button. It opens a box where you can change, for that bot's
+current strategy: max trades per day, how many losing trades end its day, the wait between trades,
+take profit, stop loss, how long a trade may stay open, money per trade, max contracts and the
+entry window. Changes apply from the bot's next check, so raising **Max trades per day** lets a bot
+that says *Done for today (max trades)* start trading again straight away. They're saved and
+survive restarts and updates. **Save for all bots** copies the daily limits (max trades, losing
+trades, wait, entry times) to every bot; **Back to usual settings** undoes your changes.
+When a bot is done for the day its card also shows a *Change the daily limit* link.
+
 ## Auto-switch (bots move to the best strategy by themselves)
 
 On by default. Every time a bot closes a trade, the app looks at that bot's last 20
@@ -199,6 +210,7 @@ bots/strategies/       momentum.py, scalp_0dte.py, credit_spread.py
 bots/risk.py           kill switch + daily loss cap
 bots/autoswitch.py     ranking score and auto-switch rules
 bots/sizing.py         fixed or risk-based trade size
+bots/limits.py         the per-bot ⚙ Settings you can change on the dashboard
 bots/backtest.py       runs one bot over past days (Backtest Lab)
 bots/lab.py            price history download/cache and lab runs
 bots/broker.py         paper fills (and optional Alpaca paper orders)
