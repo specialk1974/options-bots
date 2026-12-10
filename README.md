@@ -11,7 +11,8 @@ that shares a single account and a single set of safety rules, with a live dashb
 | QQQ Spreads | QQQ | Credit Spreads | 1DTE |
 | QQQ Momentum | QQQ | Momentum | 1DTE |
 
-**It never trades real money.** Trades are paper trades against a made-up balance
+**It trades paper money unless you deliberately switch on real money** (see
+"Real-money trading" below). Paper trades run against a made-up balance
 (`starting_balance` in `config.yaml`, $25,000 by default), filled at the real bid/ask.
 Every bot closes everything by 3:55 PM ET.
 
@@ -130,6 +131,33 @@ All numbers are in `config.yaml` under `strategy_defaults`.
 Turn them on in `config.yaml` (`risk:`) or with the toggles at the bottom of the
 dashboard.
 
+## Real-money trading (off unless you start it)
+
+Prove the bots on paper first. When you're ready, the **Real-money trading** panel on
+the dashboard walks through it:
+
+1. **Live account keys.** Paste your broker's LIVE key and secret. They're stored apart
+   from the paper keys (paper keys starting with `PK` are refused here). **Check account**
+   reads the account (no orders) and shows its value, options level and day-trade count.
+2. **Hard limits.** Max loss per day, max contracts per trade, max open trades, max loss
+   on one trade, max day trades per 5 days, and which bots may trade real money. They
+   start tiny (1 contract, 1 open trade, $100 a day) and can never go above the ceilings
+   in `bots/live_guard.py`.
+3. **Confirm.** Tick the box and type `TRADE REAL MONEY`. The confirm only lasts for that
+   New York trading day; each new day, and after a kill switch, the bots wait until you
+   confirm again.
+
+While real money is on: orders are limit orders at the bot's price (cancelled if they
+don't fill in 10 seconds; closes fall back to a market order), the app books the real
+fill price, the kill switch is always available (closes everything and cancels open
+orders), hitting the daily loss limit (app or broker numbers, whichever is worse) closes
+everything and stops trading until tomorrow, and the app warns if the broker's positions
+don't match its own. Real-money trades are kept in their own history (`data/real.db`).
+**Back to paper** is refused while real trades are open.
+
+Only Alpaca is built in. To add another broker (for example Interactive Brokers), write a
+class in `bots/live_brokers.py` like `AlpacaLiveBroker` and add it to `REAL_BROKERS`.
+
 ## Ranking (profit and win rate together)
 
 Every bot and every strategy gets a score out of 100:
@@ -202,6 +230,8 @@ bots/sizing.py         fixed or risk-based trade size
 bots/backtest.py       runs one bot over past days (Backtest Lab)
 bots/lab.py            price history download/cache and lab runs
 bots/broker.py         paper fills (and optional Alpaca paper orders)
+bots/live_brokers.py   real-money brokers (Alpaca live; add others here)
+bots/live_guard.py     real-money hard limits and the confirm step
 bots/data.py           demo data and Alpaca market data
 dashboard/             the web dashboard
 ```

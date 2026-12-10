@@ -88,6 +88,44 @@
       <button class="btn" id="saveRisk">Save</button>
     </div>
   </section>
+  <section class="panel safety realpanel" id="realPanel">
+    <div class="phead"><h2>Real-money trading</h2><span class="realstate" id="realState">off</span></div>
+    <p class="muted small">Off unless you start it here. Prove the bots on paper first, start with one bot and one contract, and only use money you can afford to lose. Short-dated options can go to zero fast. The limits below are checked on every real order and can't be turned off.</p>
+    <div id="realLive" class="realbox" hidden></div>
+    <div class="twobox">
+      <div class="subbox">
+        <div class="subhead"><b>1. Live account keys</b> <span class="muted small">kept apart from your paper keys</span></div>
+        <label class="small">Broker <select id="realBroker"></select></label>
+        <label class="small">Live key <input type="password" id="realKey" placeholder="paste LIVE key" autocomplete="off"></label>
+        <label class="small">Live secret <input type="password" id="realSecret" placeholder="paste LIVE secret" autocomplete="off"></label>
+        <div class="row"><button class="btn" id="realSaveKeys">Save keys</button><button class="btn" id="realCheck">Check account</button></div>
+        <div class="small" id="realAcct"></div>
+      </div>
+      <div class="subbox">
+        <div class="subhead"><b>2. Hard limits</b> <span class="muted small" id="realCeil"></span></div>
+        <div class="algrid small">
+          <label>Max loss per day $<input type="number" id="rlLoss" min="1" step="10"></label>
+          <label>Max contracts per trade <input type="number" id="rlQty" min="1" step="1"></label>
+          <label>Max open trades (all bots) <input type="number" id="rlOpen" min="1" step="1"></label>
+          <label>Max loss on one trade $<input type="number" id="rlRisk" min="1" step="10"></label>
+          <label title="US brokers allow 3 day trades in 5 days on margin accounts under $25k. 0 = off">Max day trades per 5 days <input type="number" id="rlDt" min="0" step="1"></label>
+        </div>
+        <div class="small"><b>Bots allowed to trade real money</b> <span class="muted">(start with one)</span></div>
+        <div class="algrid small" id="realBots"></div>
+      </div>
+      <div class="subbox">
+        <div class="subhead"><b>3. Confirm</b></div>
+        <p class="muted small">Real money needs this confirm every trading day, after any kill switch, and to change the limits. Type <code id="realPhrase"></code> below.</p>
+        <label class="sw small"><input type="checkbox" id="realUnderstood"><span></span> I understand this places real orders with real money and I can lose it</label>
+        <input type="text" id="realConfirm" placeholder="type the phrase" autocomplete="off">
+        <div class="row">
+          <button class="btn danger" id="realStart">Start real-money trading</button>
+          <button class="btn danger" id="realArm" hidden>Confirm today's trading</button>
+          <button class="btn" id="realStop" hidden>Back to paper</button>
+        </div>
+      </div>
+    </div>
+  </section>
   <section class="panel safety">
     <div class="phead"><h2>Auto-switch strategies</h2><span class="muted">when a bot's strategy keeps losing, it moves to the strategy doing best on its ticker and keeps trading</span></div>
     <div class="safegrid">
@@ -219,5 +257,6 @@
 <script type="module" src="/static/city3d.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/lab.js"></script>
+<script src="/static/real.js"></script>
 </body>
 </html>

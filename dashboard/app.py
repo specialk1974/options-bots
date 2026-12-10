@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 STATIC = Path(__file__).parent / "static"
 
 
-def create_app(engine, updater=None, restart=None, alerts=None, lab=None) -> FastAPI:
+def create_app(engine, updater=None, restart=None, alerts=None, lab=None, real=None) -> FastAPI:
     from bots import settings as app_settings
     from bots.version import VERSION
 
@@ -42,13 +42,131 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None) -> Fas
     def set_settings(body: dict = Body(...)):
         clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in body.items()
                  if not (isinstance(v, str) and (v == "" or v.startswith("\u2022")))}
+        for k in ("real_limits", "real_confirmed_day"):  # only through /api/real/start, with the confirm phrase
+            clean.pop(k, None)
         if clean.get("mode") not in (None, "demo", "live", "replay"):
-            raise HTTPException(400, "mode must be live, replay or demo")
+            raise HTTPException(400, "mode must be live, replay or demo (real money is started from the Real-money panel)")
+        if getattr(engine, "mode", "") == "real" and clean.get("mode") not in (None, "real"):
+            if any(b.position for b in engine.bots):
+                raise HTTPException(400, "Real-money trades are still open. Close them (or use the kill switch) before leaving real-money mode.")
+            clean["real_confirmed_day"] = None
+        if clean.get("real_broker") is not None:
+            from bots.live_brokers import REAL_BROKERS
+            if clean["real_broker"] not in REAL_BROKERS:
+                raise HTTPException(400, "unknown broker")
         if "discord_webhook" in clean:
             from bots.alerts import valid_webhook
             if not valid_webhook(clean["discord_webhook"]):
                 raise HTTPException(400, "That doesn't look like a Discord webhook link. It should start with https://discord.com/api/webhooks/")
+        if "real_confirmed_day" in clean:
+            app_settings.save({"real_confirmed_day": None})
+            clean.pop("real_confirmed_day")
         app_settings.save(clean)
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- real money
+    def et_today() -> str:
+        from datetime import datetime
+        from bots.util import ET
+        return datetime.now(ET).date().isoformat()
+
+    def need_real():
+        if not real:
+            raise HTTPException(400, "Real-money trading isn't available in this copy")
+
+    @app.get("/api/real")
+    def real_info():
+        from bots.live_brokers import REAL_BROKERS
+        from bots.live_guard import CEILINGS, CONFIRM_PHRASE
+        st = app_settings.load()
+        guard = getattr(engine, "guard", None)
+        return {"active": getattr(engine, "mode", "") == "real", "available": bool(real),
+                "brokers": [{"name": k, "label": v.label} for k, v in REAL_BROKERS.items()],
+                "broker": st.get("real_broker", "alpaca"),
+                "keys_saved": bool(real and all(real.keys())),
+                "limits": real.limits().to_dict() if real else None, "ceilings": CEILINGS,
+                "confirm_phrase": CONFIRM_PHRASE, "guard": guard.info() if guard else None,
+                "bots": [{"id": b.id, "name": b.name, "strategy": b.strategy_name} for b in engine.bots]}
+
+    @app.post("/api/real/check")
+    def real_check(body: dict = Body(default={})):
+        """Reads the live account (no orders) so you can see the keys work and what it's approved for."""
+        need_real()
+        if not all(real.keys()):
+            raise HTTPException(400, "Save your LIVE broker key and secret first")
+        try:
+            return real.check_account(body.get("broker") or app_settings.load().get("real_broker", "alpaca"))
+        except Exception as e:
+            raise HTTPException(400, f"Couldn't read the live account: {str(e)[:200]}")
+
+    def _confirmed(body: dict):
+        from bots.live_guard import CONFIRM_PHRASE
+        if (body.get("confirm") or "").strip() != CONFIRM_PHRASE:
+            raise HTTPException(400, f"Type {CONFIRM_PHRASE} exactly to confirm")
+        if not body.get("understood"):
+            raise HTTPException(400, "Tick the box to confirm you understand this trades real money")
+
+    @app.post("/api/real/start")
+    def real_start(body: dict = Body(...)):
+        """The confirm step: saves the limits, switches the app to real money for today and restarts."""
+        from bots.live_guard import LiveLimits
+        need_real()
+        _confirmed(body)
+        if not all(real.keys()):
+            raise HTTPException(400, "Save your LIVE broker key and secret first")
+        lim = dict(body.get("limits") or {})
+        lim["bots"] = [b for b in (body.get("bots") or []) if b in engine.by_id]
+        if not lim["bots"]:
+            raise HTTPException(400, "Pick at least one bot to trade real money (start with one)")
+        try:
+            limits = LiveLimits.build(real.cfg.get("real_money", {}), lim)
+        except (TypeError, ValueError) as e:
+            raise HTTPException(400, f"bad limit: {e}")
+        broker = body.get("broker") or app_settings.load().get("real_broker", "alpaca")
+        try:
+            acct = real.check_account(broker)
+        except Exception as e:
+            raise HTTPException(400, f"Couldn't read the live account, nothing was changed: {str(e)[:200]}")
+        if acct.get("trading_blocked"):
+            raise HTTPException(400, "The broker has blocked trading on this account")
+        app_settings.save({"real_broker": broker, "real_limits": limits.to_dict(),
+                           "real_confirmed_day": et_today(), "mode": "real"})
+        engine.note(None, "REAL-MONEY trading confirmed for today. Limits: " + ", ".join(
+            f"{k}={v}" for k, v in limits.to_dict().items()) + ". Restarting.", "warn")
+        if restart:
+            restart()
+        return {"ok": True, "limits": limits.to_dict()}
+
+    @app.post("/api/real/arm")
+    def real_arm(body: dict = Body(...)):
+        """Each new trading day needs the phrase again before the bots trade real money."""
+        need_real()
+        _confirmed(body)
+        guard = getattr(engine, "guard", None)
+        if not guard:
+            raise HTTPException(400, "The app isn't in real-money mode")
+        if guard.halted_reason:
+            raise HTTPException(400, f"Can't restart today: {guard.halted_reason}")
+        if engine.risk.s.kill_switch_engaged:
+            raise HTTPException(400, "Reset the kill switch first")
+        today = et_today()
+        with engine.lock:
+            guard.arm(today)
+        app_settings.save({"real_confirmed_day": today})
+        engine.note(None, "REAL-MONEY trading confirmed for today.", "warn")
+        return {"ok": True}
+
+    @app.post("/api/real/stop")
+    def real_stop():
+        """Back to paper trading (live prices). Refused while real trades are open."""
+        if getattr(engine, "mode", "") != "real":
+            return {"ok": True}
+        if any(b.position for b in engine.bots):
+            raise HTTPException(400, "Real-money trades are still open. Close them (or use the kill switch) first.")
+        app_settings.save({"mode": "live", "real_confirmed_day": None})
+        engine.note(None, "Leaving real-money mode. Restarting on paper.", "warn")
+        if restart:
+            restart()
         return {"ok": True}
 
     @app.get("/api/alerts")
@@ -196,6 +314,9 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None) -> Fas
     @app.post("/api/kill/reset")
     def kill_reset():
         engine.risk.reset_kill_switch()
+        if getattr(engine, "guard", None):
+            engine.guard.confirmed_day = None  # real money: confirm again before the bots trade
+            app_settings.save({"real_confirmed_day": None})
         engine.save_risk()
         engine.note(None, "Kill switch reset. Bots may trade again.")
         return {"ok": True}

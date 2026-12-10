@@ -88,6 +88,8 @@ class Engine:
         self.running = True
         self.error = ""
         self.alerts = None  # phone alerts (bots/alerts.py), set by run.py
+        self.guard = None   # real-money safety limits (bots/live_guard.py), only in Real money mode
+        self._account_checked = 0.0
 
     # ---------------------------------------------------------------- accounting
     def realized(self, bot_id: str | None = None) -> float:
@@ -164,6 +166,8 @@ class Engine:
                     b.losses_today = 0
                     b.last_exit = None
                 self.risk.new_day()
+                if self.guard:
+                    self.guard.new_day(now.date().isoformat())
             market_open = self.data.market_open()
             # mark open positions
             syms = [l.symbol for b in self.bots if b.position for l in b.position.legs]
@@ -177,6 +181,8 @@ class Engine:
             day_pnl = sum(self.bot_day_pnl(b) for b in self.bots)
             if self.risk.update_account(day_pnl):
                 self.note(None, f"Daily loss cap hit (${day_pnl:,.0f}). New trades stopped.", "warn")
+            if self.guard:
+                self._guard_tick(day_pnl)
             for b in self.bots:
                 try:
                     self._run_bot(b, now, market_open, quotes)
@@ -211,6 +217,8 @@ class Engine:
             p = bot.params(pos.strategy)
             ctx = Context(now, bot.symbol, bars, price, self.data, p)
             reason = self.risk.must_flatten_all()
+            if not reason and self.guard and self.guard.halted_reason:
+                reason = "real-money daily loss limit"
             if not reason and self.risk.bot_over_cap(self.bot_day_pnl(bot)):
                 reason = "bot daily loss cap"
             if not reason and market_open and now.time() >= self.flatten_time:
@@ -228,6 +236,12 @@ class Engine:
             return
         if bot.paused:
             bot.status = "Paused"
+            return
+        if self.guard and not self.guard.bot_allowed(bot.id):
+            bot.status = "Not trading real money"
+            return
+        if self.guard and not self.guard.armed:
+            bot.status = "Stopped: daily loss limit" if self.guard.halted_reason else "Waiting for today's real-money confirm"
             return
         p = bot.params()
         ok, why = self.risk.can_open(self.bot_day_pnl(bot))
@@ -310,6 +324,15 @@ class Engine:
         if size is None:
             return
         qty, max_loss_each, size_note = size
+        if self.guard:
+            capped = self.guard.cap_qty(qty, max_loss_each)
+            if 0 < capped < qty:
+                size_note = (size_note + "; " if size_note else "") + f"cut from {qty} to {capped} by the real-money limits"
+            elif capped < 1 <= qty:
+                bot.last_action = (f"Signal but 1 contract could lose ${max_loss_each:,.0f}, over the "
+                                   f"${self.guard.limits.max_risk_per_trade:,.0f} real-money limit per trade")
+                return
+            qty = capped
         if qty < 1:
             bot.last_action = "Signal but " + (size_note or "not enough buying power for 1 contract")
             return
@@ -318,7 +341,22 @@ class Engine:
                        opened_at=now, description=plan.description, max_loss=max_loss_each * qty, mark=price,
                        meta={"entry_reason": reason, "underlying_at_entry": round(self.data.last_price(bot.symbol), 2),
                              **({"sizing": size_note} if size_note else {})})
-        self.broker.submit_open(pos)
+        if self.guard:
+            blocked = self.guard.check_open(pos, sum(1 for b in self.bots if b.position))
+            if blocked:
+                bot.last_action = f"Real-money trade blocked: {blocked}"
+                self.note(bot, f"Trade not sent ({blocked})", "warn")
+                return
+        try:
+            fill = self.broker.submit_open(pos)
+        except Exception as e:  # a real-money order that was refused or didn't fill: nothing was opened
+            bot.last_action = f"Order not filled: {e}"
+            self.note(bot, f"OPEN order for {pos.description} not filled: {e}", "warn")
+            return
+        if fill is not None:
+            pos.entry_price = pos.mark = price = round(fill, 4)
+            pos.meta["filled_at"] = fill
+        qty = pos.qty
         bot.position = pos
         bot.trades_today += 1
         bot.status = "In trade"
@@ -340,8 +378,17 @@ class Engine:
         if px is None:
             px = pos.mark
         pos.mark = px
+        if settle_price is None:
+            try:
+                fill = self.broker.submit_close(pos)
+            except Exception as e:  # real money: the trade stays open and the bot tries again next check
+                bot.last_action = f"Close order not filled ({reason}): {e}"
+                self.note(bot, f"CLOSE order for {pos.description} not filled: {e}. Will try again.", "warn")
+                self.store.save_position(pos)
+                return
+            if fill is not None:
+                px = pos.mark = round(fill, 4)
         pnl = round(pos.unrealized - self.broker.fees(pos), 2)
-        self.broker.submit_close(pos)
         now = self.data.now()
         self.store.add_trade(pos, bot.symbol, px, pnl, now, reason)
         self.store.delete_position(bot.id)
@@ -485,10 +532,32 @@ class Engine:
             if bot.position:
                 self.close(bot, "closed by you")
 
+    def _guard_tick(self, day_pnl: float):
+        import time
+        g = self.guard
+        if time.monotonic() - self._account_checked > 30:
+            self._account_checked = time.monotonic()
+            g.refresh_account()
+            mism = g.reconcile({l.symbol: (b.position.qty if l.side == "long" else -b.position.qty)
+                                for b in self.bots if b.position for l in b.position.legs})
+            if mism and mism != getattr(self, "_last_mismatch", None):
+                self.note(None, "Broker positions don't match the app's: " + "; ".join(mism[:5]), "warn")
+            self._last_mismatch = mism
+        hit = g.check_daily_loss(day_pnl)
+        if hit:
+            self.note(None, f"REAL MONEY: {hit}. Closing every trade.", "warn")
+
     def kill(self) -> bool:
         with self.lock:
+            if self.guard:
+                self.risk.s.kill_switch_enabled = True  # always available with real money
             if not self.risk.engage_kill_switch():
                 return False
+            if hasattr(self.broker, "cancel_all"):
+                try:
+                    self.broker.cancel_all()
+                except Exception as e:
+                    log.error("cancelling open orders failed: %s", e)
             for b in self.bots:
                 if b.position:
                     self.close(b, "kill switch")
@@ -501,6 +570,9 @@ class Engine:
             for k, v in changes.items():
                 if hasattr(self.risk.s, k) and k != "cap_hit_today":
                     setattr(self.risk.s, k, type(getattr(self.risk.s, k))(v))
+            if self.guard:  # real money: the kill switch and loss cap can't be turned off
+                self.risk.s.kill_switch_enabled = True
+                self.risk.s.loss_cap_enabled = True
             if not self.risk.s.kill_switch_enabled:
                 self.risk.s.kill_switch_engaged = False
             self.save_risk()
@@ -580,7 +652,7 @@ class Engine:
                 "total_pnl": round(self.equity() - self.starting_balance(), 2),
                 "trades": len(trades), "win_rate": round(100 * all_wins / len(trades), 1) if trades else None,
                 "open_positions": sum(1 for b in self.bots if b.position),
-                "risk": dict(vars(self.risk.s)), "auto_switch": self.auto.to_dict(), "bots": bots, "leaderboard": leaderboard,
+                "risk": dict(vars(self.risk.s)), "real_money": self.guard.info() if self.guard else None, "auto_switch": self.auto.to_dict(), "bots": bots, "leaderboard": leaderboard,
                 "strategies": [{"name": k, "label": v.label} for k, v in STRATEGIES.items()],
                 "events": list(self.events)[:60], "error": self.error,
                 "prices": {sym: [round(b["c"], 2) for b in self.data.bars(sym)[-180:]]

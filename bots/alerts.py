@@ -34,7 +34,7 @@ log = logging.getLogger("alerts")
 WEBHOOK_RE = re.compile(r"^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+/?$")
 GREEN, RED, BLUE, AMBER, GREY = 0x22C55E, 0xEF4444, 0x3B82F6, 0xF59E0B, 0x6B7280
 HEARTBEAT = HOME / "alerts_heartbeat.json"
-MODE_NAME = {"live": "Live", "replay": "Replay", "demo": "Practice"}
+MODE_NAME = {"live": "Live", "replay": "Replay", "demo": "Practice", "real": "REAL MONEY"}
 
 # setting -> default
 DEFAULTS = {"alerts_enabled": True, "alert_trades": True, "alert_opens": False, "alert_market": True,
