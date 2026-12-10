@@ -29,6 +29,11 @@ FIELDS = {
     "stop_loss_pct": (float, 0.01, 5.0),
     "max_hold_minutes": (int, 0, 390),          # 0 = no time limit
     "max_trades_per_day": (int, 1, 20),
+    "cooldown_minutes": (int, 0, 120),          # wait this long after a trade closes before the next one
+    "max_losses_per_day": (int, 0, 20),         # stop for the day after this many losers (0 = no limit)
+    "skip_lunch": (bool, None, None),           # sit out 11:30 AM - 1 PM ET
+    "need_trend": (bool, None, None),           # only trade with the bigger trend
+    "min_volume_surge": (float, 1.0, 5.0),      # 0DTE scalp: breakout volume vs the 20-minute average
     "trail_after_pct": (float, 0.0, 5.0),       # 0 = trailing stop off
     "trail_giveback_pct": (float, 0.01, 2.0),
     "sizing": (str, ("fixed", "risk"), None),
@@ -45,6 +50,9 @@ def clean_settings(raw: dict) -> dict:
         if k not in FIELDS or v is None or v == "":
             continue
         typ, lo, hi = FIELDS[k]
+        if typ is bool:
+            out[k] = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
+            continue
         if typ is str:
             if v not in lo:
                 raise ValueError(f"{k} must be one of {', '.join(lo)}")
@@ -57,6 +65,27 @@ def clean_settings(raw: dict) -> dict:
     if out.get("max_hold_minutes") == 0:
         out["max_hold_minutes"] = None
     return out
+
+
+# Ready-made setups the lab can load into a form. Nothing uses them until you test one and click Apply.
+# "More trades": same size per trade, but more trades a day. Shorter waits between trades, no lunch
+# break, a looser entry filter, and a trailing stop so winners pay for the extra losers. Picked from
+# backtests comparing profit per day and drawdown, not win rate (the win rate goes down).
+# Credit spreads are left out: in every backtest more spread trades only lost more money.
+PRESETS = {
+    "more_trades": {
+        "label": "More trades",
+        "about": "Same size per trade, more trades a day: shorter cooldown, no lunch break, looser entry filter, "
+                 "trailing stop. Expect a lower win rate; judge it by profit per day and the biggest drop.",
+        "settings": {
+            "momentum": {"max_trades_per_day": 8, "cooldown_minutes": 5, "skip_lunch": False, "need_trend": False,
+                         "trail_after_pct": 0.15, "trail_giveback_pct": 0.08},
+            "scalp_0dte": {"max_trades_per_day": 8, "cooldown_minutes": 3, "max_losses_per_day": 3,
+                           "skip_lunch": False, "min_volume_surge": 1.15,
+                           "trail_after_pct": 0.15, "trail_giveback_pct": 0.08},
+        },
+    },
+}
 
 
 def lab_view(params: dict) -> dict:
