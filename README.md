@@ -190,7 +190,14 @@ The **🧪 Backtest Lab** tab at the top tests settings on past prices before yo
 2. Setup A starts as the bot's current settings. Setup B starts the same with the trailing
    stop and risk sizing turned on. Tick **Add setup C** for a third one (it starts with only
    the trailing stop on, so you can see what each feature does on its own). Change anything: strategy, profit target, stop loss,
-   time limit, trades a day, trailing stop, trade size.
+   time limit, trades a day, wait between trades, losses allowed a day, lunch break, trend filter,
+   breakout volume, trailing stop, trade size.
+   **Load "More trades"** (on setup B or C) fills in a ready-made setup that trades more often at
+   the same size per trade: 8 trades a day, a 3-5 minute wait between trades, no lunch break,
+   a looser entry filter and a trailing stop. It's offered for Momentum and 0DTE Scalp only
+   (more credit-spread trades just lost more in testing). It changes nothing until you test it
+   and click Apply. Expect a lower win rate; judge it by **Profit per trading day** and the
+   biggest drop instead.
 3. Click **Run backtest**. All setups trade the same days, minute by minute, with the
    bot's real strategy code, on their own practice account (your paper account isn't touched).
 4. Compare score, profit, win rate, profit factor, average win and loss, biggest drop,

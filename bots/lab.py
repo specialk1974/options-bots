@@ -87,7 +87,7 @@ class Lab:
         bot = self.engine.by_id[bot_id]
         return {"bot_id": bot_id, "strategy": bot.strategy_name,
                 "settings": {name: BT.lab_view(bot.params(name)) for name in STRATEGIES},
-                "applied": bot.lab_settings, "periods": PERIODS}
+                "applied": bot.lab_settings, "periods": PERIODS, "presets": BT.PRESETS}
 
     # ---------------------------------------------------------------- runs
     def start(self, bot_id: str, n_days: int, setups: list[dict]) -> dict:

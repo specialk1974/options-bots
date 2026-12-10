@@ -25,7 +25,11 @@
   const F = [
     ["take_profit_pct", "Profit target %", "pct", 1], ["stop_loss_pct", "Stop loss %", "pct", 1],
     ["max_hold_minutes", "Time limit (minutes, 0 = none)", "int", 5], ["max_trades_per_day", "Max trades a day", "int", 1],
+    ["cooldown_minutes", "Wait after a trade (minutes)", "int", 1], ["max_losses_per_day", "Stop after this many losses a day (0 = never)", "int", 1],
+    ["min_volume_surge", "Breakout volume (x average)", "num", 0.05],
   ];
+  // on/off entry filters; only shown for strategies that have them
+  const B = [["skip_lunch", "Sit out lunch (11:30 AM - 1 PM New York)"], ["need_trend", "Only trade with the bigger trend"]];
   let info = null, strategies = [], ready = false;
   const S = { A: null, B: null, C: null };   // {strategy, settings}
 
@@ -58,11 +62,12 @@
     el.classList.toggle("off", off);
     el.hidden = L === "C" && off;
     const applied = info.applied && info.applied[s.strategy];
-    el.innerHTML = `<h3><span class="lg${L}">Setup ${L}</span>${L === "A" ? `<span class="muted">starts as the bot's current settings</span>` : `<button class="btn small" data-copy="${L}" style="flex:0">Copy A here</button>`}</h3>
+    el.innerHTML = `<h3><span class="lg${L}">Setup ${L}</span>${L === "A" ? `<span class="muted">starts as the bot's current settings</span>` : `<span style="display:flex;gap:6px">${presetButtons(L, s.strategy)}<button class="btn small" data-copy="${L}" style="flex:0">Copy A here</button></span>`}</h3>
       <div class="grid">
         <label style="grid-column:1/-1">Strategy <select data-k="strategy">${strategies.map((x) => `<option value="${x.name}" ${x.name === s.strategy ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></label>
         ${applied ? `<div class="applied" style="grid-column:1/-1">This bot already uses Lab settings for ${esc(label(s.strategy))}.</div>` : ""}
-        ${F.map(([k, lbl, kind, step]) => `<label>${lbl}<input type="number" data-k="${k}" data-kind="${kind}" step="${step}" min="0" value="${val(k, st[k], kind)}"></label>`).join("")}
+        ${F.filter(([k]) => st[k] !== null && st[k] !== undefined).map(([k, lbl, kind, step]) => `<label>${lbl}<input type="number" data-k="${k}" data-kind="${kind}" step="${step}" min="0" value="${val(k, st[k], kind)}"></label>`).join("")}
+        ${B.filter(([k]) => st[k] !== null && st[k] !== undefined).map(([k, lbl]) => `<div class="grp"><label class="sw" style="flex-direction:row"><input type="checkbox" data-k="${k}" data-kind="bool" ${st[k] ? "checked" : ""}><span></span></label> ${lbl}</div>`).join("")}
         <div class="grp"><label class="sw" style="flex-direction:row"><input type="checkbox" data-k="trail_on" ${st.trail_after_pct > 0 ? "checked" : ""}><span></span></label> Trailing stop</div>
         <div class="hint">Once the trade is up the first amount, close it if it gives back the second amount from its best point. Replaces the fixed profit target so winners can run.</div>
         <label>Start trailing at +%<input type="number" data-k="trail_after_pct" data-kind="pct" step="1" min="1" value="${val(0, st.trail_after_pct || 0.15, "pct")}" ${st.trail_after_pct > 0 ? "" : "disabled"}></label>
@@ -73,6 +78,11 @@
         <label>Smaller after this many losses in a row<input type="number" data-k="shrink_after_losses" data-kind="int" step="1" min="0" value="${st.shrink_after_losses}" ${st.sizing === "risk" ? "" : "disabled"}></label>
         <label>…down to % of normal size<input type="number" data-k="shrink_factor" data-kind="pct" step="10" min="10" max="100" value="${val(0, st.shrink_factor, "pct")}" ${st.sizing === "risk" ? "" : "disabled"}></label>
       </div>`;
+  }
+  // ready-made setups (e.g. "More trades") that fill this form; nothing changes on the bot until Apply
+  function presetButtons(L, strategy) {
+    return Object.entries((info && info.presets) || {}).filter(([, p]) => p.settings[strategy])
+      .map(([id, p]) => `<button class="btn small" data-preset="${id}" data-into="${L}" title="${esc(p.about)}" style="flex:0">Load “${esc(p.label)}”</button>`).join("");
   }
   const on = (L) => L === "A" || (L === "B" ? $("labCompare").checked : $("labCompareC").checked);
   function drawAll() {
@@ -87,6 +97,7 @@
     if (k === "strategy") { s.strategy = e.target.value; s.settings = { ...info.settings[s.strategy], ...(L !== "A" ? { trail_after_pct: s.settings.trail_after_pct, trail_giveback_pct: s.settings.trail_giveback_pct, sizing: s.settings.sizing } : {}) }; return draw(L); }
     if (k === "trail_on") { s.settings.trail_after_pct = e.target.checked ? (s.settings._trail || 0.15) : 0; return draw(L); }
     if (k === "sizing") { s.settings.sizing = e.target.value; return draw(L); }
+    if (e.target.dataset.kind === "bool") { s.settings[k] = e.target.checked; return; }
     let v = parseFloat(e.target.value); if (isNaN(v)) return;
     if (e.target.dataset.kind === "pct") v = v / 100;
     if (k === "trail_after_pct") s.settings._trail = v;
@@ -96,6 +107,13 @@
   document.querySelector(".setups").addEventListener("click", (e) => {
     const L = e.target.dataset.copy;
     if (L) { S[L] = JSON.parse(JSON.stringify(S.A)); draw(L); }
+    const P = e.target.dataset.preset;
+    if (P) {
+      const into = e.target.dataset.into, pre = info.presets[P];
+      S[into] = { strategy: S[into].strategy, settings: { ...info.settings[S[into].strategy], ...pre.settings[S[into].strategy] } };
+      draw(into);
+      toast(`“${pre.label}” loaded into setup ${into}. Run the backtest, then Apply it if you like the result.`);
+    }
   });
   $("labBot").addEventListener("change", loadBot);
   $("labCompare").addEventListener("change", drawAll);
@@ -140,7 +158,9 @@
       ["Average win", (r) => r.avg_win, (x) => money(x), 1],
       ["Average loss", (r) => r.avg_loss, (x) => money(x), 1],
       ["Biggest drop (drawdown)", (r) => r.max_drawdown, (x) => money(x), -1],
+      ["Profit per trading day", (r) => (r.days ? r.pnl / r.days : 0), (x) => money(x, true), 1],
       ["Trades", (r) => r.trades, (x) => x, 0],
+      ["Trades per day", (r) => (r.days ? r.trades / r.days : 0), (x) => x.toFixed(1), 0],
       ["Contracts per trade (avg)", (r) => r.avg_contracts, (x) => x, 0],
       ["Green days / red days", (r) => r.green_days - r.red_days, (x, r) => `${r.green_days} / ${r.red_days}`, 1],
       ["Best day / worst day", (r) => r.worst_day, (x, r) => `${money(r.best_day, true)} / ${money(r.worst_day, true)}`, 1],
