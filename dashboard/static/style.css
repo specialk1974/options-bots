@@ -239,3 +239,5 @@ a.btn{text-decoration:none;display:inline-block}
 .realpanel input[type=number],.realpanel input[type=password],.realpanel input[type=text]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
 .realpanel input[type=number]{width:80px;margin-left:6px}.realpanel input[type=password]{width:220px;margin-left:6px}
 .realpanel .twobox{grid-template-columns:repeat(3,1fr)}
+input.txt{width:180px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-left:4px}
+#profTable td.muted{font-size:12px}

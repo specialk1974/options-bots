@@ -8,3 +8,4 @@ build/
 dist/
 sessions/
 alerts_heartbeat.json
+profiles.json
