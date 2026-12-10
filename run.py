@@ -32,6 +32,7 @@ from bots.market_hours import MarketClock
 from bots.sessions import SessionRecorder
 from bots.engine import Engine
 from bots.lab import Lab
+from bots import profiles
 from bots.paths import FROZEN, HOME, RES
 from bots.risk import RiskManager
 from bots.store import Store
@@ -105,6 +106,7 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
     if st.get(f"reset_{mode}"):
         app_settings.save({f"reset_{mode}": False})
     store = Store(str(db))
+    new_replay = False
     if mode == "demo":
         fast = float(os.environ.get("OPTIONSBOTS_FAST_DEMO", "0") or 0)  # testing only
         data = DemoData(symbols, loop_seconds=5, fast=fast > 0, seconds_per_minute=fast)
@@ -119,6 +121,7 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
                           loader=simulated_history if simulated else None,
                           resume_at=_dt.fromisoformat(pos) if pos else None)
         store.set("replay_simulated", bool(simulated))
+        new_replay = not pos
     else:  # live and real both use real prices
         lv = cfg.get("live", {})
         data = AlpacaData(symbols, key, secret, loop_seconds=float(lv.get("loop_seconds", 15)),
@@ -138,6 +141,10 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
         broker = SimBroker(fee)
     risk = RiskManager(cfg.get("risk", {}), store.get("risk"))
     eng = Engine(cfg, data, broker, store, risk)
+    if new_replay:   # a new replay is starting: load the saved setup picked for that, if any
+        prof, name = profiles.replay_auto()
+        if prof:
+            eng.apply_profile(name, prof)
     if guard:
         risk.s.kill_switch_enabled = True  # always on with real money
         risk.s.loss_cap_enabled = True

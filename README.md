@@ -182,6 +182,18 @@ score 61/100"), the Strategy scoreboard is sorted by score, and auto-switch uses
 Turn them on per bot from the Backtest Lab (Apply), or in `config.yaml` (see the comments
 above `strategy_defaults`).
 
+## Saved setups
+
+The **Saved setups** panel on the dashboard keeps named snapshots of how every bot is set up:
+its strategy and any Backtest Lab settings you applied. Live, Replay, Practice and Real money each
+keep their own current settings, but saved setups are shared by all of them.
+
+- Type a name and click **Save current setup**.
+- Click **Load** (twice, to confirm) on any saved setup to put every bot on it from its next trade.
+- Pick one under **Load on every new replay** and it loads by itself whenever a new replay
+  starts. A replay that carries on after a restart keeps whatever you had. Nothing loads by
+  itself in real-money mode.
+
 ## Backtest Lab
 
 The **🧪 Backtest Lab** tab at the top tests settings on past prices before you use them:

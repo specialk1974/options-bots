@@ -126,6 +126,15 @@
       </div>
     </div>
   </section>
+  <section class="panel safety" id="profBox">
+    <div class="phead"><h2>Saved setups</h2><span class="muted">save how every bot is set up (strategy and Backtest Lab settings) under a name, then load it in any mode with one click</span></div>
+    <div class="safegrid">
+      <label>Name <input type="text" id="profName" maxlength="40" placeholder="e.g. More trades v1" class="txt"></label>
+      <button class="btn go" id="profSave">Save current setup</button>
+      <label title="Loads by itself each time a NEW replay starts (Start a new replay, or the first replay). Never used in real-money mode.">Load on every new replay <select id="profAuto" style="width:auto;margin-left:6px"></select></label>
+    </div>
+    <table class="tbl" id="profTable" style="margin-top:10px"></table>
+  </section>
   <section class="panel safety">
     <div class="phead"><h2>Auto-switch strategies</h2><span class="muted">when a bot's strategy keeps losing, it moves to the strategy doing best on its ticker and keeps trading</span></div>
     <div class="safegrid">
@@ -258,5 +267,6 @@
 <script src="/static/app.js"></script>
 <script src="/static/lab.js"></script>
 <script src="/static/real.js"></script>
+<script src="/static/profiles.js"></script>
 </body>
 </html>

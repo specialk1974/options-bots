@@ -519,6 +519,26 @@ class Engine:
             what = ", ".join(f"{k}={v}" for k, v in clean.items()) or "back to the usual settings"
             self.note(bot, f"Backtest Lab setup applied to {STRATEGIES[strategy].label}: {what}")
 
+    def apply_profile(self, name: str, prof: dict) -> list[str]:
+        """Put every bot in a saved setup on its saved strategy and Backtest Lab settings, from its
+        next trade (open trades keep their rules). Bots not in the setup are left as they are."""
+        from .backtest import clean_settings
+        done = []
+        with self.lock:
+            for bot_id, saved in (prof.get("bots") or {}).items():
+                bot = self.by_id.get(bot_id)
+                if not bot or saved.get("strategy") not in STRATEGIES:
+                    continue
+                bot.lab_settings = {k: clean_settings(v) for k, v in (saved.get("lab_settings") or {}).items()
+                                    if k in STRATEGIES and v}
+                bot.lab_settings = {k: v for k, v in bot.lab_settings.items() if v}
+                if saved["strategy"] != bot.strategy_name:
+                    self.set_strategy(bot_id, saved["strategy"])
+                done.append(bot.name)
+            self.save_bot_settings()
+            self.note(None, f"Saved setup \"{name}\" loaded: " + (", ".join(done) or "no matching bots"))
+        return done
+
     def set_paused(self, bot_id: str, paused: bool):
         with self.lock:
             bot = self.by_id[bot_id]

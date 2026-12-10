@@ -64,6 +64,38 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None, real=N
         app_settings.save(clean)
         return {"ok": True}
 
+    # ---------------------------------------------------------------- saved setups
+    from bots import profiles
+
+    @app.get("/api/profiles")
+    def profiles_list():
+        return profiles.listing()
+
+    @app.post("/api/profiles/save")
+    def profiles_save(body: dict = Body(...)):
+        try:
+            return profiles.save(body.get("name", ""), engine)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/profiles/apply")
+    def profiles_apply(body: dict = Body(...)):
+        prof = profiles.get(body.get("name", ""))
+        if not prof:
+            raise HTTPException(404, "No saved setup with that name")
+        return {"applied": engine.apply_profile(body["name"], prof)}
+
+    @app.post("/api/profiles/delete")
+    def profiles_delete(body: dict = Body(...)):
+        return profiles.delete(body.get("name", ""))
+
+    @app.post("/api/profiles/replay-auto")
+    def profiles_replay_auto(body: dict = Body(...)):
+        try:
+            return profiles.set_replay_auto(body.get("name", ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     # ---------------------------------------------------------------- real money
     def et_today() -> str:
         from datetime import datetime
