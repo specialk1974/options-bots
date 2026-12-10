@@ -3,7 +3,7 @@
 From source:   python run.py      (or double-click start_windows.bat / start_mac_linux.sh)
 As an app:     double-click OptionsBots.exe
 
-Options:  --demo / --live   override the mode
+Options:  --demo / --live   override the mode (real-money mode can only be started from the dashboard)
           --reset           wipe trade history for the chosen mode and start fresh
           --no-browser      don't open any window (headless, for servers)
           --browser         open the dashboard in your web browser instead of its own window
@@ -25,6 +25,8 @@ import yaml
 from bots import settings as app_settings
 from bots.alerts import Alerts
 from bots.broker import AlpacaPaperBroker, SimBroker
+from bots.live_brokers import make_real_broker
+from bots.live_guard import LiveGuard, LiveLimits
 from bots.data import AlpacaData, DemoData, ReplayData, simulated_history
 from bots.market_hours import MarketClock
 from bots.sessions import SessionRecorder
@@ -62,6 +64,8 @@ def load_config() -> dict:
         cfg_file.write_text(text)
         new = yaml.safe_load(text)
         new["risk"] = cfg.get("risk", new["risk"])
+        if cfg.get("real_money"):
+            new["real_money"] = cfg["real_money"]
         return new
     return cfg
 
@@ -72,8 +76,21 @@ def keys() -> tuple[str, str]:
             s.get("alpaca_secret_key") or os.environ.get("ALPACA_SECRET_KEY", ""))
 
 
+def real_keys() -> tuple[str, str]:
+    """LIVE (real-money) keys. Kept apart from the paper keys and never used for anything else."""
+    s = app_settings.load()
+    return (s.get("real_api_key") or os.environ.get("ALPACA_LIVE_API_KEY", ""),
+            s.get("real_secret_key") or os.environ.get("ALPACA_LIVE_SECRET_KEY", ""))
+
+
+def real_limits(cfg: dict) -> LiveLimits:
+    return LiveLimits.build(cfg.get("real_money", {}), app_settings.load().get("real_limits"))
+
+
 def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) -> Engine:
     key, secret = keys()
+    if mode == "real" and not all((key, secret)):
+        key, secret = real_keys()  # no paper keys: read market data with the live keys
     symbols = [b["symbol"].upper() for b in cfg["bots"]]
     (HOME / "data").mkdir(exist_ok=True)
     db = HOME / "data" / f"{mode}.db"
@@ -102,17 +119,47 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
                           loader=simulated_history if simulated else None,
                           resume_at=_dt.fromisoformat(pos) if pos else None)
         store.set("replay_simulated", bool(simulated))
-    else:
+    else:  # live and real both use real prices
         lv = cfg.get("live", {})
         data = AlpacaData(symbols, key, secret, loop_seconds=float(lv.get("loop_seconds", 15)),
                           stock_feed=lv.get("stock_feed", "iex"), options_feed=lv.get("options_feed", "indicative"))
     fee = float(cfg.get("fee_per_contract", 0))
-    if cfg.get("broker") == "alpaca_paper" and mode == "live":
+    guard = None
+    if mode == "real":
+        broker = make_real_broker(st.get("real_broker") or cfg.get("real_money", {}).get("broker", "alpaca"),
+                                  *real_keys(), fee)
+        guard = LiveGuard(real_limits(cfg), broker, st.get("real_confirmed_day"), data.now().date().isoformat())
+        guard.refresh_account()
+        if guard.account_error:
+            raise RuntimeError(f"couldn't read your live account: {guard.account_error}")
+    elif cfg.get("broker") == "alpaca_paper" and mode == "live":
         broker = AlpacaPaperBroker(key, secret, fee)
     else:
         broker = SimBroker(fee)
     risk = RiskManager(cfg.get("risk", {}), store.get("risk"))
-    return Engine(cfg, data, broker, store, risk)
+    eng = Engine(cfg, data, broker, store, risk)
+    if guard:
+        risk.s.kill_switch_enabled = True  # always on with real money
+        risk.s.loss_cap_enabled = True
+        eng.guard = guard
+        if store.get("real_start_balance") is None and guard.account.get("equity") is not None:
+            store.set("real_start_balance", guard.account["equity"])
+        if store.get("real_start_balance") is not None:
+            eng.cfg = {**cfg, "starting_balance": store.get("real_start_balance")}
+    return eng
+
+
+class RealControl:
+    """What the dashboard's Real-money panel needs from here (keys and limits live in run.py)."""
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.keys = real_keys
+        self.limits = lambda: real_limits(cfg)
+
+    def check_account(self, broker_name: str) -> dict:
+        """Read-only: connects with the live keys and reads the account. Places no orders."""
+        b = make_real_broker(broker_name, *real_keys())
+        return b.account()
 
 
 def fresh_env() -> dict:
@@ -197,6 +244,9 @@ def main():
         notice = ("Replay is using simulated prices on the sped-up clock because no Alpaca keys are saved. "
                   "Add your Alpaca paper keys in Settings to replay real market prices.")
         simulated = True
+    elif mode == "real" and not all(real_keys()):
+        notice = "Real-money mode needs your LIVE broker keys. Running practice prices instead (no real money)."
+        mode = "demo"
     elif mode == "live" and not all(keys()):
         notice = ("Live mode needs your Alpaca paper keys. Running practice prices on the real clock until you add them. "
                   "To test right now, switch Market data to Replay.")
@@ -214,12 +264,13 @@ def main():
             notice = f"Couldn't download real prices ({why[:140]}). Replaying simulated prices on the sped-up clock instead."
             engine = build(cfg, "replay", False, simulated=True)
         else:
-            notice = f"Couldn't start live mode ({why[:140]}). Running practice prices instead."
+            notice = (f"Couldn't start {'real-money' if mode == 'real' else 'live'} mode ({why[:140]}). "
+                      "Running practice prices instead" + (" (no real money)." if mode == "real" else "."))
             mode = "demo"
             engine = build(cfg, mode, args.reset)
     engine.mode = mode
     engine.notice = notice
-    engine.market_clock = MarketClock(*keys())
+    engine.market_clock = MarketClock(*(keys() if all(keys()) or mode != "real" else real_keys()))
     global SESSION
     SESSION = SessionRecorder(engine, mode, notice)
     engine.session = SESSION
@@ -251,7 +302,8 @@ def main():
     import uvicorn
     from dashboard.app import create_app
 
-    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart, ALERTS, Lab(cfg, engine, keys)), host=host, port=port,
+    server = uvicorn.Server(uvicorn.Config(create_app(engine, updater, restart, ALERTS, Lab(cfg, engine, keys),
+                                                      real=RealControl(cfg)), host=host, port=port,
                                            log_level="warning", log_config=None))
     web = threading.Thread(target=server.run, daemon=True, name="web")
     web.start()

@@ -105,16 +105,17 @@ async function renderSwitchLog() {
 
 function renderHeader(s) {
   const r = s.risk;
-  $("clock").textContent = `v${s.version || ""} · ${s.replay ? (s.replay.simulated ? "replay, simulated prices" : "replay of real prices") : s.demo ? "practice prices" : "live prices"} · paper money`;
+  $("clock").textContent = `v${s.version || ""} · ${s.replay ? (s.replay.simulated ? "replay, simulated prices" : "replay of real prices") : s.demo ? "practice prices" : "live prices"} · ${s.real_money ? "REAL MONEY" : "paper money"}`;
   $("noticeBar").hidden = !s.notice; $("noticeBar").textContent = s.notice || "";
   $("badges").innerHTML = [
     s.replay ? `<span class="badge demo">REPLAY · ${s.replay.simulated ? "simulated" : "real"} prices</span>` : s.demo ? `<span class="badge demo">PRACTICE PRICES</span>` : `<span class="badge on">LIVE PRICES</span>`,
-    `<span class="badge on">PAPER · ${s.broker === "sim" ? "simulated balance" : "Alpaca paper"}</span>`,
+    s.real_money ? `<span class="badge real">REAL MONEY · ${s.real_money.armed ? "trading" : s.real_money.halted ? "stopped for today" : "waiting for confirm"}</span>`
+      : `<span class="badge on">PAPER · ${s.broker === "sim" ? "simulated balance" : "Alpaca paper"}</span>`,
     `<span class="badge ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "warn" : "on") : "off"}">Kill switch: ${r.kill_switch_enabled ? (r.kill_switch_engaged ? "ENGAGED" : "armed") : "off"}</span>`,
     `<span class="badge ${r.loss_cap_enabled ? (r.cap_hit_today ? "warn" : "on") : "off"}">Loss cap: ${r.loss_cap_enabled ? (r.cap_hit_today ? "HIT" : money(r.max_daily_loss)) : "off"}</span>`,
   ].join("");
   const k = $("killBtn");
-  k.disabled = !r.kill_switch_enabled;
+  k.disabled = !r.kill_switch_enabled && !s.real_money;
   k.classList.toggle("engaged", r.kill_switch_engaged);
   k.textContent = r.kill_switch_engaged ? "RESET KILL SWITCH" : "KILL SWITCH";
   k.title = r.kill_switch_enabled ? "Close every trade and stop all bots" : "Turn the kill switch on in Safety settings first";
@@ -128,6 +129,7 @@ function renderHeader(s) {
   $("winRate").textContent = s.win_rate === null ? "–" : s.win_rate + "%";
   $("tradeCount").textContent = `${s.trades} closed trades`;
   $("openPos").textContent = s.open_positions;
+  if (window.renderReal) window.renderReal(s);
   $("verInfo").textContent = `version ${s.version}`;
   renderUpdate(s.update, s);
   $("errorBar").hidden = !s.error; $("errorBar").textContent = s.error ? "Problem talking to the market data: " + s.error : "";

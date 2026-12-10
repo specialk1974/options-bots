@@ -228,3 +228,14 @@ a.btn{text-decoration:none;display:inline-block}
 @media(max-width:900px){.setups,.labres{grid-template-columns:1fr}}
 .roomhud .rh-views{position:absolute;left:12px;bottom:10px;display:flex;gap:6px}
 .roomhud .rh-views .btn{font-size:12px;padding:4px 10px}
+
+/* real money */
+.badge.real{color:#fff;background:#7f1d1d;border-color:#dc2626}
+.realpanel{border-color:#5a1f24}
+.realstate{font-weight:700;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
+.realstate.on{color:#fff;background:#7f1d1d;border-color:#dc2626}.realstate.wait{color:var(--warn);border-color:#5b4214}
+.realbox{background:#2a1416;border:1px solid #5a1f24;border-radius:10px;padding:10px 14px;margin:10px 0;font-size:13px}
+.realbox ul{margin:6px 0 0 18px;padding:0}
+.realpanel input[type=number],.realpanel input[type=password],.realpanel input[type=text]{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit}
+.realpanel input[type=number]{width:80px;margin-left:6px}.realpanel input[type=password]{width:220px;margin-left:6px}
+.realpanel .twobox{grid-template-columns:repeat(3,1fr)}

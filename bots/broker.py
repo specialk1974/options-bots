@@ -5,8 +5,8 @@ SimBroker          - the default. Paper trades against your made-up starting bal
 AlpacaPaperBroker  - does the same bookkeeping, and also sends every order to your
                      Alpaca *paper* account so you can see them in Alpaca's dashboard.
 
-There is no live-money broker in this project on purpose. Going live should be a
-separate, deliberate change.
+Real-money brokers live in bots/live_brokers.py and only run after the confirm step
+in the dashboard's Real-money panel (see bots/live_guard.py for the hard limits).
 """
 from __future__ import annotations
 

@@ -41,6 +41,22 @@ risk:
     close_positions_when_hit: true
 
 # ---------------------------------------------------------------
+#  REAL MONEY. Off unless you start it from the dashboard's
+#  "Real-money trading" panel with your LIVE broker keys and the
+#  confirm phrase. These are the starting limits; the panel can
+#  change them (only together with the confirm phrase), and they
+#  can never go above the ceilings in bots/live_guard.py.
+# ---------------------------------------------------------------
+real_money:
+  broker: alpaca                 # the only one so far; see bots/live_brokers.py to add another
+  max_daily_loss: 100            # dollars lost today (app or broker numbers, whichever is worse) -> close all, stop for the day
+  max_contracts_per_trade: 1
+  max_open_positions: 1          # across all bots
+  max_risk_per_trade: 200        # most one trade can lose, dollars
+  max_day_trades_5d: 3           # US rule for margin accounts under $25k. 0 = off
+  bots: []                       # bot ids allowed to trade real money; picked in the panel
+
+# ---------------------------------------------------------------
 #  Auto-switch: when a bot's strategy keeps losing, move it to the
 #  strategy doing best on its ticker and keep it trading.
 #  (also changeable on the dashboard under "Auto-switch strategies")
