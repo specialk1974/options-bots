@@ -68,11 +68,19 @@
   </section>
 
   <section class="panel">
-    <div class="phead"><h2>Session reports</h2><span class="muted">one report per replay (all its days) and per live trading day, however often you restart the app · click a row for the full report</span></div>
+    <div class="phead"><h2>Session reports</h2><span class="muted">one report per replay (all its days) and per live trading day, however often you restart the app · click a row for the full report, or Download to save just that one</span></div>
     <div class="actions" style="margin-bottom:10px">
       <button class="btn" id="openSessions">Open reports folder</button>
       <a class="btn" id="exportSessions" href="/api/sessions/export" download>Download all reports (.zip)</a>
       <span class="muted" id="sessFolder" style="align-self:center"></span>
+    </div>
+    <div class="sessfilter" id="sessFilter">
+      <span class="muted">Show:</span>
+      <button class="btn small on" data-kind="all">All</button>
+      <button class="btn small" data-kind="sim">Simulated</button>
+      <button class="btn small" data-kind="replay">Replay</button>
+      <button class="btn small" data-kind="paper">Live (paper)</button>
+      <button class="btn small" data-kind="real">Real money</button>
     </div>
     <div class="scroll"><table class="tbl" id="sessions"><thead><tr><th>Started (Sydney)</th><th>Mode</th><th>Version</th><th>Trades</th><th>Win rate</th><th>P&amp;L</th><th>Profit factor</th><th>Max drawdown</th><th>Best bot</th><th></th></tr></thead><tbody></tbody></table></div>
   </section>

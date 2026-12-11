@@ -450,10 +450,31 @@ function coverText(r) {
   if (r.opened > 1) bits.push(`app opened ${r.opened}×`);
   return bits.length ? `<div class="muted">${esc(bits.join(" · "))}</div>` : "";
 }
+// Which filter button a report belongs under. Replay with simulated prices counts as Replay.
+function sessKind(r) {
+  if (r.mode === "real") return "real";
+  if (r.mode === "replay") return "replay";
+  if (r.mode === "live") return "paper";
+  return "sim"; // practice / demo prices
+}
+let sessFilter = localStorage.getItem("sessFilter") || "all", lastSessions = null;
+const SESS_EMPTY = { all: "No sessions yet", sim: "No simulated sessions yet", replay: "No replay sessions yet", paper: "No live paper sessions yet", real: "No real-money sessions yet" };
 async function renderSessions() {
   const d = await api("/api/sessions");
+  lastSessions = d; drawSessions();
+}
+function drawSessions() {
+  const d = lastSessions; if (!d) return;
   $("sessFolder").textContent = "Saved in: " + d.folder;
-  const rows = d.sessions;
+  const counts = { all: d.sessions.length, sim: 0, replay: 0, paper: 0, real: 0 };
+  d.sessions.forEach((r) => counts[sessKind(r)]++);
+  for (const b of $("sessFilter").querySelectorAll("button[data-kind]")) {
+    const k = b.dataset.kind;
+    b.classList.toggle("on", k === sessFilter);
+    b.dataset.label ??= b.textContent.trim();
+    b.innerHTML = esc(b.dataset.label) + `<span class="n">${counts[k]}</span>`;
+  }
+  const rows = sessFilter === "all" ? d.sessions : d.sessions.filter((r) => sessKind(r) === sessFilter);
   $("sessions").tBodies[0].innerHTML = rows.length ? rows.map((r) => {
     const o = r.overall, a = r.account;
     const best = Object.entries(r.by_bot).filter(([, v]) => v.trades).sort((x, y) => y[1].pnl - x[1].pnl)[0];
@@ -462,10 +483,15 @@ async function renderSessions() {
       <td>${esc(r.mode)}${r.prices === "simulated" ? " (simulated)" : ""}${coverText(r)}</td><td>v${esc(r.version)}</td><td>${o.trades}</td>
       <td>${o.win_rate === null ? "–" : o.win_rate + "%"}</td><td class="${cls(o.pnl)}"><b>${money(o.pnl, true)}</b></td>
       <td>${o.profit_factor ?? "–"}</td><td>${money(a.max_drawdown)} (${a.max_drawdown_pct}%)</td>
-      <td>${best ? esc(best[0]) + " " + money(best[1].pnl, true) : "–"}</td><td class="muted">view ›</td></tr>`;
-  }).join("") : `<tr><td colspan="10" class="muted">No sessions yet</td></tr>`;
+      <td>${best ? esc(best[0]) + " " + money(best[1].pnl, true) : "–"}</td><td class="sess-act"><a class="btn small dl" href="/api/sessions/${encodeURIComponent(r.session)}/download" download title="Download just this report (.zip)">Download</a> <span class="muted">view ›</span></td></tr>`;
+  }).join("") : `<tr><td colspan="10" class="muted">${SESS_EMPTY[sessFilter] || SESS_EMPTY.all}</td></tr>`;
 }
+$("sessFilter").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-kind]"); if (!b) return;
+  sessFilter = b.dataset.kind; localStorage.setItem("sessFilter", sessFilter); drawSessions();
+});
 $("sessions").addEventListener("click", async (e) => {
+  if (e.target.closest("a.dl")) return; // the Download button downloads, it doesn't open the report
   const tr = e.target.closest("tr[data-session]"); if (!tr) return;
   try { const r = await api(`/api/sessions/${encodeURIComponent(tr.dataset.session)}/summary`); $("reportBody").innerHTML = mdToHtml(r.markdown); $("reportModal").hidden = false; }
   catch (err) { toast(err.message); }

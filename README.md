@@ -230,6 +230,9 @@ report per trading day in live and practice mode. Closing and reopening the app,
 switching between replay and live prices, carries on the same report instead of starting
 a new empty one. A replay gets a new report when it starts again from day one (Start over,
 or switching between simulated and real prices). Reports are in the `sessions` folder.
+Each row has a **Download** button that saves just that one report as a .zip
+(summary.md, session.json and trades.csv); **Download all reports** still gets them all. The **Show** buttons above the list
+filter it to Simulated (practice prices), Replay, Live (paper) or Real money reports.
 
 ## Other commands
 
