@@ -384,6 +384,27 @@ def list_sessions(limit: int = 50) -> list[dict]:
     return out
 
 
+def session_dir(name: str) -> Path | None:
+    """The folder for one report, or None if the name isn't a real report folder."""
+    if not name or any(c in name for c in "/\\:") or ".." in name:
+        return None
+    d = ROOT / name
+    return d if (d / "summary.md").exists() or (d / "session.json").exists() else None
+
+
+def export_one_zip(name: str) -> bytes | None:
+    """Just one report (summary.md, session.json, trades.csv) as a zip."""
+    d = session_dir(name)
+    if d is None:
+        return None
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in d.rglob("*"):
+            if p.is_file():
+                z.write(p, p.relative_to(ROOT))
+    return buf.getvalue()
+
+
 def export_zip() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

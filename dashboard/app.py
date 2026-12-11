@@ -235,6 +235,20 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None, real=N
             raise HTTPException(404, "no such session")
         return {"markdown": f.read_text(encoding="utf-8")}
 
+    @app.get("/api/sessions/{name}/download")
+    def session_download(name: str):
+        from fastapi.responses import Response
+        from bots import sessions as S
+        cur = getattr(engine, "session", None)
+        if cur and S.session_dir(name) == cur.dir:
+            cur.save()  # the running report: grab the latest numbers first
+        data = S.export_one_zip(name)
+        if data is None:
+            raise HTTPException(404, "no such session")
+        safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in name)
+        return Response(data, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="report-{safe}.zip"'})
+
     @app.get("/api/sessions/export")
     def sessions_export():
         from fastapi.responses import Response

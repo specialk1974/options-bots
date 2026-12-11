@@ -462,10 +462,11 @@ async function renderSessions() {
       <td>${esc(r.mode)}${r.prices === "simulated" ? " (simulated)" : ""}${coverText(r)}</td><td>v${esc(r.version)}</td><td>${o.trades}</td>
       <td>${o.win_rate === null ? "–" : o.win_rate + "%"}</td><td class="${cls(o.pnl)}"><b>${money(o.pnl, true)}</b></td>
       <td>${o.profit_factor ?? "–"}</td><td>${money(a.max_drawdown)} (${a.max_drawdown_pct}%)</td>
-      <td>${best ? esc(best[0]) + " " + money(best[1].pnl, true) : "–"}</td><td class="muted">view ›</td></tr>`;
+      <td>${best ? esc(best[0]) + " " + money(best[1].pnl, true) : "–"}</td><td class="sess-act"><a class="btn small dl" href="/api/sessions/${encodeURIComponent(r.session)}/download" download title="Download just this report (.zip)">Download</a> <span class="muted">view ›</span></td></tr>`;
   }).join("") : `<tr><td colspan="10" class="muted">No sessions yet</td></tr>`;
 }
 $("sessions").addEventListener("click", async (e) => {
+  if (e.target.closest("a.dl")) return; // the Download button downloads, it doesn't open the report
   const tr = e.target.closest("tr[data-session]"); if (!tr) return;
   try { const r = await api(`/api/sessions/${encodeURIComponent(tr.dataset.session)}/summary`); $("reportBody").innerHTML = mdToHtml(r.markdown); $("reportModal").hidden = false; }
   catch (err) { toast(err.message); }
