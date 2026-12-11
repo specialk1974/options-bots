@@ -242,3 +242,4 @@ a.btn{text-decoration:none;display:inline-block}
 input.txt{width:180px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-left:4px}
 #profTable td.muted{font-size:12px}
 .sess-act{white-space:nowrap}.sess-act .btn.dl{flex:none;margin-right:6px}
+.sessfilter{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.sessfilter .btn{flex:none}.sessfilter .btn.on{border-color:var(--accent);background:var(--accent);color:#fff}.sessfilter .n{opacity:.7;font-weight:500;margin-left:4px}
