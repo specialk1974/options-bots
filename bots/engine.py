@@ -356,6 +356,9 @@ class Engine:
         if fill is not None:
             pos.entry_price = pos.mark = price = round(fill, 4)
             pos.meta["filled_at"] = fill
+        err = pos.meta.pop("alpaca_error", None)
+        if err:  # paper mode: the app still tracks the trade, but your Alpaca paper account didn't get it
+            self.note(bot, f"Alpaca paper order for {pos.description} failed: {err}", "warn")
         qty = pos.qty
         bot.position = pos
         bot.trades_today += 1
@@ -388,6 +391,10 @@ class Engine:
                 return
             if fill is not None:
                 px = pos.mark = round(fill, 4)
+            err = pos.meta.pop("alpaca_error", None)
+            if err:
+                self.note(bot, f"Alpaca paper CLOSE order for {pos.description} failed: {err}. "
+                               "Check your Alpaca paper account for an open position.", "warn")
         pnl = round(pos.unrealized - self.broker.fees(pos), 2)
         now = self.data.now()
         self.store.add_trade(pos, bot.symbol, px, pnl, now, reason)
@@ -664,7 +671,7 @@ class Engine:
                 "now": now.isoformat(), "market_open": self.data.market_open(), "demo": self.data.is_demo,
                 "replay": self.data.progress() if getattr(self.data, "is_replay", False) else None,
                 "us_market": self.market_clock.status() if getattr(self, "market_clock", None) else None,
-                "notice": getattr(self, "notice", ""),
+                "notice": getattr(self, "notice", ""), "notice_level": getattr(self, "notice_level", ""),
                 "next_open": (lambda x: x.isoformat() if x else None)(self.data.next_open_close()[0]),
                 "next_close": (lambda x: x.isoformat() if x else None)(self.data.next_open_close()[1]),
                 "broker": self.broker.name, "starting_balance": self.starting_balance(),

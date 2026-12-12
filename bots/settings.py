@@ -8,7 +8,7 @@ import os
 from .paths import HOME
 
 FILE = HOME / "settings.json"
-KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "github_token", "auto_update", "replay_speed", "replay_days",
+KEYS = ("mode", "alpaca_api_key", "alpaca_secret_key", "paper_orders", "github_token", "auto_update", "replay_speed", "replay_days",
         "reset_demo", "reset_replay", "reset_live",
         "discord_webhook", "alerts_enabled", "alert_trades", "alert_opens", "alert_market", "alert_warnings",
         "alert_app", "alert_replay",
@@ -43,6 +43,7 @@ def public(s: dict) -> dict:
     return {"mode": s.get("mode"), "auto_update": s.get("auto_update", True),
             "replay_speed": s.get("replay_speed", 2.0), "replay_days": s.get("replay_days", 5),
             "alpaca_api_key": mask(s.get("alpaca_api_key", "")), "alpaca_secret_key": mask(s.get("alpaca_secret_key", "")),
+            "paper_orders": s.get("paper_orders", True),
             "github_token": mask(s.get("github_token", "")),
             "discord_webhook": mask(s.get("discord_webhook", "")),
             "real_broker": s.get("real_broker", "alpaca"),

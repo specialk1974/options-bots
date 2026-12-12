@@ -170,10 +170,13 @@
         <option value="1">1</option><option value="3">3</option><option value="5">5</option><option value="10">10</option></select></label>
       <label>Alpaca key <input type="password" id="setKey" placeholder="paste key" autocomplete="off"></label>
       <label>Alpaca secret <input type="password" id="setSecret" placeholder="paste secret" autocomplete="off"></label>
+      <button class="btn" id="testKeys" title="Logs in to your Alpaca paper account and reads it. Places no orders.">Test keys</button>
+      <label class="sw" title="In Live mode, every trade the bots make is also sent as an order to your Alpaca paper account"><input type="checkbox" id="setPaperOrders"><span></span> Send trades to my Alpaca paper account</label>
       <label>Update token <input type="password" id="setGh" placeholder="GitHub token" autocomplete="off"></label>
       <label class="sw"><input type="checkbox" id="setAuto"><span></span> Auto-update</label>
       <button class="btn" id="saveSettings">Save &amp; restart</button>
     </div>
+    <div class="keystate small" id="keyState">Paper keys: …</div>
     <div class="twobox">
       <div class="subbox">
         <div class="subhead"><b>Your paper account</b> <span class="muted" id="acctMode"></span></div>

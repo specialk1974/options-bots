@@ -38,6 +38,22 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None, real=N
     def get_settings():
         return app_settings.public(app_settings.load())
 
+    @app.post("/api/alpaca/test")
+    def alpaca_test(body: dict = Body(default={})):
+        """Read-only: logs in to your Alpaca PAPER account with the keys typed in (or the saved ones)."""
+        from bots import alpaca_check
+        k, sec = alpaca_check.paper_keys()
+        typed_k, typed_s = (body.get("key") or "").strip(), (body.get("secret") or "").strip()
+        k, sec = typed_k or k, typed_s or sec
+        out = alpaca_check.check_paper_account(k, sec)
+        if out["ok"]:
+            hint = alpaca_check.key_problem(k, sec)
+            if hint:
+                out["warning"] = (out.get("warning", "") + " " + hint).strip()
+        out["running_on"] = "practice prices" if engine.data.is_demo else "real prices"
+        out["needs_restart"] = bool(out["ok"] and engine.data.is_demo)
+        return out
+
     @app.post("/api/settings")
     def set_settings(body: dict = Body(...)):
         clean = {k: (v.strip() if isinstance(v, str) else v) for k, v in body.items()
