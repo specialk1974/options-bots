@@ -243,3 +243,9 @@ input.txt{width:180px;background:var(--panel2);color:var(--text);border:1px soli
 #profTable td.muted{font-size:12px}
 .sess-act{white-space:nowrap}.sess-act .btn.dl{flex:none;margin-right:6px}
 .sessfilter{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.sessfilter .btn{flex:none}.sessfilter .btn.on{border-color:var(--accent);background:var(--accent);color:#fff}.sessfilter .n{opacity:.7;font-weight:500;margin-left:4px}
+
+.noticebar.bad{background:#3a1216;border-color:#9b2c34;color:#ffd5d8;font-weight:600}
+.keystate{margin-top:8px;padding:8px 12px;border-radius:8px;border:1px solid #2a2f45;color:#c9cbe0}
+.keystate.ok{border-color:#1f6f4a;color:#a7f3d0}
+.keystate.warn{border-color:#5b4214;color:#fde68a}
+.keystate.bad{border-color:#9b2c34;color:#ffd5d8}

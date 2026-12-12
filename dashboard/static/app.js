@@ -107,6 +107,7 @@ function renderHeader(s) {
   const r = s.risk;
   $("clock").textContent = `v${s.version || ""} · ${s.replay ? (s.replay.simulated ? "replay, simulated prices" : "replay of real prices") : s.demo ? "practice prices" : "live prices"} · ${s.real_money ? "REAL MONEY" : "paper money"}`;
   $("noticeBar").hidden = !s.notice; $("noticeBar").textContent = s.notice || "";
+  $("noticeBar").className = "noticebar" + (s.notice_level === "bad" ? " bad" : s.notice_level === "warn" ? " warnbar" : "");
   $("badges").innerHTML = [
     s.replay ? `<span class="badge demo">REPLAY · ${s.replay.simulated ? "simulated" : "real"} prices</span>` : s.demo ? `<span class="badge demo">PRACTICE PRICES</span>` : `<span class="badge on">LIVE PRICES</span>`,
     s.real_money ? `<span class="badge real">REAL MONEY · ${s.real_money.armed ? "trading" : s.real_money.halted ? "stopped for today" : "waiting for confirm"}</span>`
@@ -261,6 +262,8 @@ async function loadSettings() {
   showReplayOpts();
   $("setKey").placeholder = st.alpaca_api_key || "paste key";
   $("setSecret").placeholder = st.alpaca_secret_key || "paste secret";
+  $("setPaperOrders").checked = st.paper_orders !== false;
+  showKeyState(st);
   $("setGh").placeholder = st.github_token || "GitHub token";
   $("setAuto").checked = st.auto_update !== false;
   $("alHook").placeholder = st.discord_webhook || "https://discord.com/api/webhooks/…";
@@ -292,12 +295,38 @@ $("alTest").addEventListener("click", async () => {
 });
 $("saveSettings").addEventListener("click", async () => {
   try {
-    await api("/api/settings", { mode: $("setMode").value, replay_speed: +$("setSpeed").value, replay_days: +$("setDays").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value,
+    await api("/api/settings", { mode: $("setMode").value, replay_speed: +$("setSpeed").value, replay_days: +$("setDays").value, alpaca_api_key: $("setKey").value, alpaca_secret_key: $("setSecret").value, paper_orders: $("setPaperOrders").checked,
       github_token: $("setGh").value, auto_update: $("setAuto").checked });
     await api("/api/restart", {});
     toast("Saved. Restarting…");
     setTimeout(() => location.reload(), 6000);
   } catch (err) { toast(err.message); }
+});
+function showKeyState(st, test) {
+  const el = $("keyState");
+  const k = !!st.alpaca_api_key, sc = !!st.alpaca_secret_key;
+  let msg, cls;
+  if (test) {
+    if (test.ok) {
+      const a = test.account || {};
+      msg = `Connected to your Alpaca paper account${a.number ? " " + esc(a.number) : ""} (equity ${money(a.equity)}).`
+        + (test.warning ? " " + esc(test.warning) : "")
+        + (test.needs_restart ? " The app is still on practice prices: click Save &amp; restart (with Market data set to Live) to switch." : "");
+      cls = test.warning ? "warn" : "ok";
+    } else { msg = "Not connected: " + esc(test.error || "unknown problem"); cls = "bad"; }
+  } else if (k && sc) { msg = "Paper key and secret are saved. Click Test keys to check them with Alpaca."; cls = "idle"; }
+  else if (k || sc) { msg = `Only the ${k ? "key" : "secret"} is saved. Paste the ${k ? "secret" : "key"} too, then Save &amp; restart.`; cls = "bad"; }
+  else { msg = "No paper keys saved, so Live mode runs on practice prices. Paste your Alpaca PAPER key and secret above."; cls = "bad"; }
+  el.innerHTML = msg; el.className = "keystate small " + cls;
+}
+$("testKeys").addEventListener("click", async () => {
+  $("testKeys").disabled = true; $("keyState").textContent = "Checking with Alpaca…"; $("keyState").className = "keystate small idle";
+  try {
+    const st = await api("/api/settings");
+    const res = await api("/api/alpaca/test", { key: $("setKey").value, secret: $("setSecret").value });
+    showKeyState(st, res);
+  } catch (err) { showKeyState({}, { ok: false, error: err.message }); }
+  $("testKeys").disabled = false;
 });
 let helpShown = false;
 const UPD_LABEL = { idle: ["Not checked", "idle"], no_token: ["Needs token", "bad"], checking: ["Checking…", "busy"],

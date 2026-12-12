@@ -27,6 +27,7 @@ from bots.alerts import Alerts
 from bots.broker import AlpacaPaperBroker, SimBroker
 from bots.live_brokers import make_real_broker
 from bots.live_guard import LiveGuard, LiveLimits
+from bots import alpaca_check
 from bots.data import AlpacaData, DemoData, ReplayData, simulated_history
 from bots.market_hours import MarketClock
 from bots.sessions import SessionRecorder
@@ -72,9 +73,7 @@ def load_config() -> dict:
 
 
 def keys() -> tuple[str, str]:
-    s = app_settings.load()
-    return (s.get("alpaca_api_key") or os.environ.get("ALPACA_API_KEY", ""),
-            s.get("alpaca_secret_key") or os.environ.get("ALPACA_SECRET_KEY", ""))
+    return alpaca_check.paper_keys()
 
 
 def real_keys() -> tuple[str, str]:
@@ -135,8 +134,8 @@ def build(cfg: dict, mode: str, reset: bool = False, simulated: bool = False) ->
         guard.refresh_account()
         if guard.account_error:
             raise RuntimeError(f"couldn't read your live account: {guard.account_error}")
-    elif cfg.get("broker") == "alpaca_paper" and mode == "live":
-        broker = AlpacaPaperBroker(key, secret, fee)
+    elif mode == "live" and (st.get("paper_orders", True) or cfg.get("broker") == "alpaca_paper"):
+        broker = AlpacaPaperBroker(key, secret, fee)  # also sends every trade to your Alpaca paper account
     else:
         broker = SimBroker(fee)
     risk = RiskManager(cfg.get("risk", {}), store.get("risk"))
@@ -245,6 +244,7 @@ def main():
 
     s = app_settings.load()
     mode = "demo" if args.demo else "live" if args.live else (s.get("mode") or cfg.get("mode", "demo"))
+    wanted = mode
     notice = ""
     simulated = False
     if mode == "replay" and not all(keys()):
@@ -254,10 +254,20 @@ def main():
     elif mode == "real" and not all(real_keys()):
         notice = "Real-money mode needs your LIVE broker keys. Running practice prices instead (no real money)."
         mode = "demo"
-    elif mode == "live" and not all(keys()):
-        notice = ("Live mode needs your Alpaca paper keys. Running practice prices on the real clock until you add them. "
-                  "To test right now, switch Market data to Replay.")
-        mode = "demo"
+    elif mode == "live":
+        problem = alpaca_check.key_problem(*keys(), s)
+        if not all(keys()):
+            notice = f"NOT CONNECTED TO ALPACA: {problem} Until then the bots run on practice (made-up) prices."
+            mode = "demo"
+        else:
+            chk = alpaca_check.check_paper_account(*keys())
+            if not chk["ok"] and chk.get("auth"):
+                notice = f"NOT CONNECTED TO ALPACA: {chk['error']} Until then the bots run on practice (made-up) prices."
+                mode = "demo"
+            elif not chk["ok"]:
+                notice = f"Couldn't check your Alpaca paper account at startup ({chk['error']}) Trying live prices anyway."
+            elif chk.get("warning"):
+                notice = chk["warning"]
     try:
         engine = build(cfg, mode, args.reset, simulated)
     except (RuntimeError, SystemExit, Exception) as e:
@@ -277,6 +287,7 @@ def main():
             engine = build(cfg, mode, args.reset)
     engine.mode = mode
     engine.notice = notice
+    engine.notice_level = "bad" if notice and ((mode == "demo" and wanted != "demo") or simulated) else ("warn" if notice else "")
     engine.market_clock = MarketClock(*(keys() if all(keys()) or mode != "real" else real_keys()))
     global SESSION
     SESSION = SessionRecorder(engine, mode, notice)
