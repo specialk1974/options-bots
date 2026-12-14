@@ -17,6 +17,16 @@ from .util import ET, bs_price, occ_symbol, parse_occ
 
 log = logging.getLogger("data")
 
+# Bid/ask gap of a modelled option quote, as a share of its price (never under 1 cent). Real SPY, QQQ
+# and IWM options trade in 1-cent steps and near-the-money ones are usually 1-3 cents wide, so 1.5% of
+# a $2 option (3 cents) is on the cautious side. It was 3% before v1.18, which charged every Replay and
+# Backtest Lab trade about twice what the real market would.
+OPTION_SPREAD_PCT = 0.015
+# How hard practice prices trend. Real minute prices barely trend from one minute to the next; before
+# v1.18 practice prices had strong built-in trends (0.5), which made every trend-following setup look
+# far better on practice prices than it could ever do on real ones.
+DEMO_TREND = 0.1
+
 MARKET_OPEN = time(9, 30)
 MARKET_CLOSE = time(16, 0)
 
@@ -79,7 +89,7 @@ class DemoData:
 
     def _make_bar(self, s: str, ts: datetime):
         if self.rng.random() < 0.04:  # trend regime changes now and then
-            self.drift[s] = self.rng.uniform(-0.5, 0.5) * self.sigma_min
+            self.drift[s] = self.rng.uniform(-DEMO_TREND, DEMO_TREND) * self.sigma_min
         o = self.price[s]
         r = self.drift[s] + self.sigma_min * self.rng.gauss(0, 1)
         c = o * math.exp(r)
@@ -134,7 +144,7 @@ class DemoData:
         S = self.price[root]
         skew = 1 + 0.6 * max(0.0, (S - strike) / S) * 10 if right == "P" else 1.0
         mid, delta = bs_price(S, strike, T, 0.04, self.iv_for(root) * skew, right)
-        spread = max(0.01, round(mid * 0.03, 2))
+        spread = max(0.01, round(mid * OPTION_SPREAD_PCT, 2))
         bid = max(0.0, round(mid - spread / 2, 2))
         ask = round(max(mid + spread / 2, bid + 0.01), 2)
         return OptionQuote(sym, bid, ask, delta)

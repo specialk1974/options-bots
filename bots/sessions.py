@@ -42,6 +42,7 @@ ROOT = HOME / "sessions"
 EXIT_KINDS = [
     ("profit target", r"profit target|kept \d+% of credit"),
     ("locked-in profit", r"locked in profit"),
+    ("trailing stop", r"trailing"),
     ("stop loss", r"stop"),
     ("time limit", r"time stop"),
     ("trend flipped", r"trend flipped"),
