@@ -299,7 +299,7 @@ function start() {
     }
     // main tower, shape depends on strategy
     let top;
-    if (b.strategy === "credit_spread") {
+    if (String(b.strategy).startsWith("credit_spread")) {
       top = box(11, H * 0.55, 10, 0, 2, 0, "a");
       top = box(8.5, H * 0.27, 8, 0, top, 0, "b");
       top = box(6, H * 0.18, 5.5, 0, top, 0, "c");
@@ -311,7 +311,7 @@ function start() {
     }
     // nameplate on the tower face
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(9, 3.2), new THREE.MeshBasicMaterial({ toneMapped: false }));
-    plate.position.set(0, 7.5, (b.strategy === "credit_spread" ? 5 : b.strategy === "scalp_0dte" ? 4 : 4.5) + 0.05);
+    plate.position.set(0, 7.5, (String(b.strategy).startsWith("credit_spread") ? 5 : b.strategy === "scalp_0dte" ? 4 : 4.5) + 0.05);
     g.add(plate);
     // light beam + halo rings
     const beamH = 110;

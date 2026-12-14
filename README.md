@@ -6,9 +6,9 @@ that shares a single account and a single set of safety rules, with a live dashb
 | Bot | Ticker | Strategy (default) | Contracts |
 |---|---|---|---|
 | SPY Bot | SPY | Momentum | 1DTE |
-| IWM Bot | IWM | Credit Spreads | 1DTE |
+| IWM Bot | IWM | Same-day Credit Spreads | 0DTE |
 | QQQ Scalper | QQQ | 0DTE Scalp | 0DTE |
-| QQQ Spreads | QQQ | Credit Spreads | 1DTE |
+| QQQ Spreads | QQQ | Same-day Credit Spreads | 0DTE |
 | QQQ Momentum | QQQ | Momentum | 1DTE |
 
 **It trades paper money unless you deliberately switch on real money** (see
@@ -79,6 +79,14 @@ colour. Use **Desk**, **Trophy shelf** and **Lounge** at the bottom left to look
 
 Click a screen to read it up close, use the arrows to visit the next bot, and press Esc
 or **Back to city** to leave.
+
+## Which strategy works on real prices
+
+Tested in v1.19 on a year of real SPY minute prices and 70 days of IWM, with options priced the way the
+market prices them: **Same-day Credit Spreads** (`credit_spread_0dte`) made money in every quarter, also
+with double the bid/ask cost. 0DTE Scalp and Momentum, which buy options, lost money. Option prices in
+Replay and the Backtest Lab are modelled from the real stock price, so check any setup on Live (paper)
+with real option quotes before trusting it with money.
 
 ## Switching a bot's strategy
 

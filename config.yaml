@@ -70,7 +70,9 @@ auto_switch:
   min_compare_trades: 10     # a strategy needs 10 trades on the ticker to count as proven
 
 # ---------------------------------------------------------------
-#  The five bots. strategy can be: scalp_0dte, credit_spread, momentum
+#  The five bots. strategy can be: scalp_0dte, credit_spread, credit_spread_0dte, momentum
+#  credit_spread_0dte (same-day credit spreads) is the only one that made money in every
+#  real-price test (v1.19). Buying options (scalp_0dte, momentum) lost money on real prices.
 #  (you can also switch strategies from the dashboard dropdowns)
 # ---------------------------------------------------------------
 bots:
@@ -84,7 +86,7 @@ bots:
   - id: iwm
     name: IWM Bot
     symbol: IWM
-    strategy: credit_spread
+    strategy: credit_spread_0dte
     allocation: 5000
     enabled: true
     overrides:
@@ -100,7 +102,7 @@ bots:
   - id: qqq-spreads
     name: QQQ Spreads
     symbol: QQQ
-    strategy: credit_spread
+    strategy: credit_spread_0dte
     allocation: 5000
     enabled: true
 
