@@ -201,22 +201,38 @@ class AlpacaData:
         from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
         from alpaca.data.timeframe import TimeFrame
 
-        today = self.now().date()
-        start = datetime.combine(today, MARKET_OPEN, ET)
+        now = self.now()
+        start = datetime.combine(now.date(), MARKET_OPEN, ET)
         try:
-            bs = self.stock.get_stock_bars(StockBarsRequest(
-                symbol_or_symbols=self.symbols, timeframe=TimeFrame.Minute, start=start, feed=self.stock_feed))
-            for s in self.symbols:
-                rows = bs.data.get(s, [])
-                self._bars[s] = [{"t": b.timestamp.astimezone(ET), "o": b.open, "h": b.high, "l": b.low,
-                                  "c": b.close, "v": b.volume} for b in rows]
+            if now <= start:
+                # Before today's open (overnight, early morning, weekends) there are no bars for today yet.
+                # Asking Alpaca for them anyway gives "end should not be before start", so just start the day empty.
+                self._bars = {s: [] for s in self.symbols}
+            else:
+                try:
+                    bs = self.stock.get_stock_bars(StockBarsRequest(
+                        symbol_or_symbols=self.symbols, timeframe=TimeFrame.Minute, start=start,
+                        feed=self.stock_feed))
+                except Exception as e:
+                    # Delayed feeds (e.g. SIP on a free plan) lag 15 minutes, so just after the open
+                    # Alpaca's own end time can still be before 9:30. Nothing to show yet: not an error.
+                    if "end should not be before start" not in str(e):
+                        raise
+                    bs = None
+                for s in self.symbols if bs is not None else ():
+                    rows = bs.data.get(s, [])
+                    self._bars[s] = [{"t": b.timestamp.astimezone(ET), "o": b.open, "h": b.high, "l": b.low,
+                                      "c": b.close, "v": b.volume} for b in rows]
             trades = self.stock.get_stock_latest_trade(StockLatestTradeRequest(
                 symbol_or_symbols=self.symbols, feed=self.stock_feed))
             for s, t in trades.items():
                 self._last[s] = float(t.price)
         except Exception as e:
             log.warning("price refresh failed: %s", e)
-            raise RuntimeError(f"Alpaca price download failed. Check your API keys in Settings. ({str(e)[:120]})")
+            msg = str(e)
+            if any(w in msg.lower() for w in ("401", "403", "unauthorized", "forbidden")):
+                raise RuntimeError(f"Alpaca price download failed. Check your API keys in Settings. ({msg[:120]})")
+            raise RuntimeError(f"Alpaca price download failed, will keep retrying. ({msg[:120]})")
 
     def bars(self, symbol: str) -> list[dict]:
         return self._bars.get(symbol, [])
