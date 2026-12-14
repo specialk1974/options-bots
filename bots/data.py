@@ -399,35 +399,61 @@ class ReplayData(DemoData):
                      "c": float(b.close), "v": float(b.volume)} for b in bs.data.get(s, [])] for s in symbols}
         return group_days(rows, symbols, days)
 
-    IV_PREMIUM = 1.15      # options usually cost a bit more than the stock's own movement justifies
+    # Options usually cost a bit more than the stock's own later movement justifies (the "volatility
+    # premium"). How much more, for same-day options, is the big unknown in any backtest on modelled
+    # prices: the Backtest Lab's "Real option prices" switch answers it with real trades.
+    IV_PREMIUM = 1.10
     IV_LOOKBACK_DAYS = 10
 
-    @staticmethod
-    def _vol(closes: list[float]) -> float | None:
-        rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i - 1] > 0]
-        if len(rets) < 30:
-            return None
-        mean = sum(rets) / len(rets)
-        sd = math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1))
-        return sd * math.sqrt(YEAR_MINUTES)
-
     def _estimate_iv(self) -> dict:
-        """Implied volatility guess per ticker and day: the stock's own movement over the previous
-        IV_LOOKBACK_DAYS days (never the day itself or later ones, which the market couldn't know yet),
-        plus a typical premium. The first day, with nothing before it, uses its own first hour."""
+        """How much each ticker is expected to move for the rest of each day, minute by minute.
+
+        Built from the previous IV_LOOKBACK_DAYS days only (never the day itself or later ones, which
+        the market couldn't know yet): the average squared one-minute move at each time of day, so the
+        busy open and close count for more than the quiet lunch hour, plus the typical overnight move.
+        Before v1.20 one flat volatility was used, worked out from minute prices with the overnight jumps
+        mixed in, which made options during the day look about 50% dearer than the moves that followed."""
         out = {}
         for s in self.symbols:
             per_day = []
-            for i, (_, d) in enumerate(self.days):
-                prev = [b["c"] for _, dd in self.days[max(0, i - self.IV_LOOKBACK_DAYS):i] for b in dd[s]]
-                v = self._vol(prev) if prev else self._vol([b["c"] for b in d[s][:60]])
-                per_day.append(min(0.45, max(0.08, v * self.IV_PREMIUM)) if v else 0.20)
+            for i in range(len(self.days)):
+                prev = [dd[s] for _, dd in self.days[max(0, i - self.IV_LOOKBACK_DAYS):i] if dd[s]]
+                per_day.append(_variance_curve(prev or [self.days[i][1][s][:60]]))
             out[s] = per_day
         return out
 
-    def iv_for(self, symbol: str) -> float:
+    def _curve(self, symbol: str):
         days = self.ivs.get(symbol)
-        return days[min(self.day_i, len(days) - 1)] if days else 0.2
+        return days[min(self.day_i, len(days) - 1)] if days else None
+
+    def iv_for(self, symbol: str) -> float:
+        """One flat annual volatility, for anything that wants a single number."""
+        c = self._curve(symbol)
+        if not c:
+            return 0.2
+        return min(0.45, max(0.08, math.sqrt(c["cum"][0] * 252) * self.IV_PREMIUM))
+
+    def _quote(self, sym: str) -> OptionQuote:
+        root, expiry, right, strike = parse_occ(sym)
+        c = self._curve(root)
+        if not c:
+            return super()._quote(sym)
+        m = int((self.clock - datetime.combine(self.clock.date(), MARKET_OPEN, ET)).total_seconds() // 60)
+        var = c["cum"][max(0, min(390, m))]
+        d, nights = self.clock.date(), 0
+        while d < expiry:
+            d += timedelta(days=1)
+            if d.weekday() < 5:
+                nights += 1
+        var += nights * (c["overnight"] + c["cum"][0])
+        S = self.price[root]
+        skew = 1 + 0.6 * max(0.0, (S - strike) / S) * 10 if right == "P" else 1.0
+        sd = math.sqrt(max(var, 1e-10)) * self.IV_PREMIUM * skew
+        mid, delta = bs_price(S, strike, 1.0, 0.0, sd, right)   # sd is the whole move left, so T = 1
+        spread = max(0.01, round(mid * OPTION_SPREAD_PCT, 2))
+        bid = max(0.0, round(mid - spread / 2, 2))
+        ask = round(max(mid + spread / 2, bid + 0.01), 2)
+        return OptionQuote(sym, bid, ask, delta)
 
     # ---- clock -----------------------------------------------------------
     def _start_day(self):
@@ -473,6 +499,29 @@ class ReplayData(DemoData):
 
     def expiry_for(self, symbol: str, dte: int) -> date:
         return _add_weekdays(self.clock.date(), dte)
+
+
+def _variance_curve(day_bars: list[list[dict]]) -> dict:
+    """{"cum": expected squared move from each minute of the session to the close, "overnight": ...}
+    from a few days of minute bars (see ReplayData._estimate_iv)."""
+    acc, cnt = [0.0] * 390, [0] * 390
+    for bars in day_bars:
+        for k in range(1, len(bars)):
+            t = bars[k]["t"]
+            m = t.hour * 60 + t.minute - 570
+            if 0 <= m < 390 and bars[k - 1]["c"] > 0:
+                acc[m] += math.log(bars[k]["c"] / bars[k - 1]["c"]) ** 2
+                cnt[m] += 1
+    v = [acc[m] / cnt[m] if cnt[m] else 0.0 for m in range(390)]
+    known = [x for x in v if x > 0]
+    fill = sum(known) / len(known) if known else (0.2 ** 2) / YEAR_MINUTES
+    v = [x if x > 0 else fill for x in v]
+    sm = [sum(v[max(0, m - 2):m + 3]) / len(v[max(0, m - 2):m + 3]) for m in range(390)]
+    cum = [0.0] * 391
+    for m in range(389, -1, -1):
+        cum[m] = cum[m + 1] + sm[m]
+    gaps = [math.log(b[0]["o"] / a[-1]["c"]) ** 2 for a, b in zip(day_bars, day_bars[1:]) if a and b and a[-1]["c"] > 0]
+    return {"cum": cum, "overnight": sum(gaps) / len(gaps) if gaps else cum[0] * 0.25}
 
 
 def group_days(rows: dict, symbols: list[str], days: int):

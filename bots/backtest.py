@@ -105,7 +105,7 @@ class HistoryData(ReplayData):
 
 
 def run(cfg: dict, bot_id: str, strategy: str, settings: dict, days: list, saved_lab: dict | None = None,
-        progress=None, cancelled=None) -> dict:
+        progress=None, cancelled=None, option_store=None) -> dict:
     """Backtest one bot with one setup. days = [(date, {symbol: [bar, ...]}), ...]."""
     if strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy {strategy}")
@@ -122,7 +122,12 @@ def run(cfg: dict, bot_id: str, strategy: str, settings: dict, days: list, saved
     store.add_equity = lambda *a, **k: None   # the lab keeps its own day-by-day curve
     store.set("fixed_dup_strategies", True)
     sym = bot_cfg["symbol"].upper()
-    data = HistoryData([sym], days)
+    if option_store is not None:   # real past option prices instead of modelled ones
+        from .option_history import RealOptionsHistoryData
+        dte = int({**STRATEGIES[strategy].defaults, **((cfg.get("strategy_defaults") or {}).get(strategy) or {}), **ov}.get("dte", 0))
+        data = RealOptionsHistoryData([sym], days, option_store, dte)
+    else:
+        data = HistoryData([sym], days)
     eng = Engine(c, data, SimBroker(float(cfg.get("fee_per_contract", 0))), store, RiskManager({}))
     eng.note = lambda *a, **k: None           # no activity feed for lab runs
     bot = eng.bots[0]
@@ -142,7 +147,11 @@ def run(cfg: dict, bot_id: str, strategy: str, settings: dict, days: list, saved
     if bot.position:   # shouldn't happen (bots flatten at 3:55 PM), but never leave one open
         eng.close(bot, "end of backtest")
     daily.append(_day_row(eng, days[day_i][0]))
-    return summarize(store.trades(), daily, alloc, eng.bots[0].params(strategy))
+    out = summarize(store.trades(), daily, alloc, eng.bots[0].params(strategy))
+    if option_store is not None:
+        u = data.used
+        out["real_option_share"] = round(100 * u["real"] / max(1, u["real"] + u["model"]), 1)
+    return out
 
 
 def _day_row(eng: Engine, d) -> dict:

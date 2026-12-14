@@ -90,7 +90,7 @@ class Lab:
                 "applied": bot.lab_settings, "periods": PERIODS, "presets": BT.PRESETS}
 
     # ---------------------------------------------------------------- runs
-    def start(self, bot_id: str, n_days: int, setups: list[dict]) -> dict:
+    def start(self, bot_id: str, n_days: int, setups: list[dict], real_options: bool = False) -> dict:
         if bot_id not in self.engine.by_id:
             raise ValueError("no such bot")
         if not 1 <= len(setups) <= 3:
@@ -107,7 +107,10 @@ class Lab:
                 raise RuntimeError("A backtest is already running")
             self._cancel = False
             bot = self.engine.by_id[bot_id]
+            if real_options and not all(self.keys()):
+                raise ValueError("Real option prices need your Alpaca keys (Settings)")
             self.job = {"state": "running", "bot_id": bot_id, "bot": bot.name, "symbol": bot.symbol, "days": n_days,
+                        "real_options": bool(real_options),
                         "setups": clean, "progress": 0, "message": "Starting…", "results": [], "started": BT.now_label()}
         threading.Thread(target=self._run, daemon=True, name="backtest").start()
         return self.status()
@@ -127,7 +130,15 @@ class Lab:
         j = self.job
         try:
             days, source = self.history(j["symbol"], j["days"], status=lambda m: self._set(message=m))
-            self._set(source=source, first_day=days[0][0].isoformat(), last_day=days[-1][0].isoformat(),
+            store = None
+            if j.get("real_options") and source == "real":
+                from .option_history import FIRST_DAY, OptionPriceStore, alpaca_fetcher
+                days = [d for d in days if d[0] >= FIRST_DAY]
+                if not days:
+                    raise RuntimeError("Alpaca has real option prices from February 2024 on")
+                store = OptionPriceStore(j["symbol"], alpaca_fetcher(*self.keys()), CACHE.parent / "options",
+                                         status=lambda m: self._set(message=m))
+            self._set(source=source, option_source="real" if store else "model", first_day=days[0][0].isoformat(), last_day=days[-1][0].isoformat(),
                       trading_days=len(days))
             saved_lab = self.engine.by_id[j["bot_id"]].lab_settings
             results = []
@@ -137,7 +148,7 @@ class Lab:
                     self._set(progress=round(100 * (k + i / total) / n),
                               message=f"Setup {s['label']}: day {i + 1} of {total}")
                 r = BT.run(self.cfg, j["bot_id"], s["strategy"], s["settings"], days, saved_lab,
-                           progress=prog, cancelled=lambda: self._cancel)
+                           progress=prog, cancelled=lambda: self._cancel, option_store=store)
                 r.update(label=s["label"], strategy=s["strategy"], strategy_label=STRATEGIES[s["strategy"]].label)
                 results.append(r)
                 self._set(results=results)

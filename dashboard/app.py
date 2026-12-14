@@ -410,7 +410,8 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None, real=N
     def lab_run(body: dict = Body(...)):
         need_lab()
         try:
-            return lab.start(body.get("bot_id", ""), int(body.get("days", 60)), body.get("setups") or [])
+            return lab.start(body.get("bot_id", ""), int(body.get("days", 60)), body.get("setups") or [],
+                             real_options=bool(body.get("real_options")))
         except (TypeError, ValueError, RuntimeError) as e:
             raise HTTPException(400, str(e))
 

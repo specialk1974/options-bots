@@ -124,7 +124,7 @@
   // ---- run / poll
   $("labRun").addEventListener("click", async () => {
     const setups = ["A", "B", "C"].filter(on).map(payload);
-    try { await api("/api/lab/run", { bot_id: $("labBot").value, days: +$("labDays").value, setups }); poll(); }
+    try { await api("/api/lab/run", { bot_id: $("labBot").value, days: +$("labDays").value, setups, real_options: $("labRealOpt").checked }); poll(); }
     catch (err) { toast(err.message); }
   });
   $("labStop").addEventListener("click", () => api("/api/lab/cancel", {}).catch(() => {}));
@@ -148,7 +148,7 @@
   function results(j) {
     const R = j.results;
     $("labResults").hidden = false;
-    $("labSource").textContent = `${j.bot} · ${j.trading_days} trading days, ${j.first_day} to ${j.last_day} · ${j.source === "real" ? "real stock prices" : "SIMULATED prices (add Alpaca keys for real ones)"}`;
+    $("labSource").textContent = `${j.bot} · ${j.trading_days} trading days, ${j.first_day} to ${j.last_day} · ${j.source === "real" ? "real stock prices" : "SIMULATED prices (add Alpaca keys for real ones)"} · ${j.option_source === "real" ? `REAL option prices (${R.map((r) => r.real_option_share + "%").join(" / ")} of option prices were real trades)` : "modelled option prices"}`;
     const rows = [
       ["Score (out of 100)", (r) => r.score, (x) => Math.round(x), 1],
       ["Profit / loss", (r) => r.pnl, (x) => money(x, true), 1],
