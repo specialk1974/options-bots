@@ -28,7 +28,7 @@ def test_save_load_and_replay_auto(tmp_path, monkeypatch):
     a.apply_lab("spy", "momentum", {"max_trades_per_day": 8, "skip_lunch": False, "trail_after_pct": 0.15})
     a.set_strategy("qqq-momo", "scalp_0dte")
     profiles.save("  More   trades ", a)
-    assert [p["name"] for p in profiles.listing()["profiles"]] == ["More trades"]
+    assert [p["name"] for p in profiles.listing()["profiles"] if not p.get("builtin")] == ["More trades"]
 
     b = engine()   # e.g. another mode with its own paper account and usual settings
     assert b.by_id["spy"].params()["max_trades_per_day"] == 3
@@ -43,4 +43,4 @@ def test_save_load_and_replay_auto(tmp_path, monkeypatch):
     profiles.set_replay_auto("More trades")
     assert profiles.replay_auto()[1] == "More trades"
     profiles.delete("More trades")
-    assert profiles.replay_auto() == (None, "") and profiles.listing()["profiles"] == []
+    assert profiles.replay_auto() == (None, "") and [p for p in profiles.listing()["profiles"] if not p.get("builtin")] == []

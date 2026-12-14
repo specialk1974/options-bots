@@ -26,7 +26,7 @@ from .strategies import STRATEGIES
 # config.yaml / the strategy's built-in defaults.
 FIELDS = {
     "take_profit_pct": (float, 0.01, 5.0),
-    "stop_loss_pct": (float, 0.01, 5.0),
+    "stop_loss_pct": (float, 0.01, 50.0),       # credit spreads: 50 = effectively no stop
     "max_hold_minutes": (int, 0, 390),          # 0 = no time limit
     "max_trades_per_day": (int, 1, 20),
     "cooldown_minutes": (int, 0, 120),          # wait this long after a trade closes before the next one
@@ -40,6 +40,18 @@ FIELDS = {
     "risk_per_trade_pct": (float, 0.001, 0.2),
     "shrink_after_losses": (int, 0, 20),        # 0 = never shrink
     "shrink_factor": (float, 0.1, 1.0),
+    # credit spreads (v1.20)
+    "signal": (str, ("trend", "ema", "vwap", "fade", "open", "put", "call"), None),
+    "short_delta": (float, 0.02, 0.6),
+    "width": (float, 0.5, 20.0),
+    "min_credit": (float, 0.0, 5.0),
+    "risk_pct": (float, 0.005, 0.5),
+    "min_bars": (int, 2, 390),
+    "fade_dev": (float, 0.0, 0.05),
+    "lock_after_pct": (float, 0.0, 5.0),        # 0 = off
+    "lock_at_pct": (float, -1.0, 5.0),
+    "entry_start": ("hhmm", None, None),
+    "entry_end": ("hhmm", None, None),
 }
 
 
@@ -53,6 +65,13 @@ def clean_settings(raw: dict) -> dict:
         if typ is bool:
             out[k] = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
             continue
+        if typ == "hhmm":
+            v = str(v).strip()
+            h, _, m = v.partition(":")
+            if not (h.isdigit() and m.isdigit() and 9 <= int(h) <= 16 and 0 <= int(m) < 60):
+                raise ValueError(f"{k} must be a New York time like 10:30")
+            out[k] = f"{int(h):02d}:{int(m):02d}"
+            continue
         if typ is str:
             if v not in lo:
                 raise ValueError(f"{k} must be one of {', '.join(lo)}")
@@ -64,6 +83,8 @@ def clean_settings(raw: dict) -> dict:
         out["trail_after_pct"] = None
     if out.get("max_hold_minutes") == 0:
         out["max_hold_minutes"] = None
+    if out.get("lock_after_pct") == 0:
+        out["lock_after_pct"] = None
     return out
 
 

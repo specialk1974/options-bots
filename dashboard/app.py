@@ -103,7 +103,10 @@ def create_app(engine, updater=None, restart=None, alerts=None, lab=None, real=N
 
     @app.post("/api/profiles/delete")
     def profiles_delete(body: dict = Body(...)):
-        return profiles.delete(body.get("name", ""))
+        try:
+            return profiles.delete(body.get("name", ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     @app.post("/api/profiles/replay-auto")
     def profiles_replay_auto(body: dict = Body(...)):

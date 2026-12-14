@@ -19,6 +19,10 @@ class CreditSpread(Strategy):
         "max_hold_minutes": None, "risk_pct": 0.10, "max_contracts": 10,
         "max_trades_per_day": 2, "cooldown_minutes": 30,
         "entry_start": "10:00", "entry_end": "14:30",
+        # which side to sell (v1.20): "trend" = the original rules below; "ema" = side of EMA9 vs EMA21;
+        # "vwap" = side of VWAP; "fade" = against a stretch from VWAP; "open" = the way the day has gone
+        # since the first minute; "put" / "call" = always that side
+        "signal": "trend", "min_bars": 60, "fade_dev": 0.002,
     }
 
     looking_for = "a steady trend to sell a spread against"
@@ -40,10 +44,28 @@ class CreditSpread(Strategy):
 
     def entry(self, ctx: Context):
         p = ctx.p
-        if len(ctx.closes) < 60:
+        if len(ctx.closes) < max(2, p.get("min_bars", 60)):
             return None
         f, s = ctx.ema(p["ema_fast"])[-1], ctx.ema(p["ema_slow"])[-1]
         c, vw = ctx.closes[-1], ctx.vwap()[-1]
+        mode = p.get("signal", "trend")
+        if mode == "ema":
+            return Signal("bull", "EMAs pointing up") if f > s else Signal("bear", "EMAs pointing down")
+        if mode == "vwap":
+            return Signal("bull", "above VWAP") if c > vw else Signal("bear", "below VWAP")
+        if mode == "fade":
+            d = c / vw - 1
+            if d > p.get("fade_dev", 0.002):
+                return Signal("bear", f"stretched {d:.2%} above VWAP")
+            if d < -p.get("fade_dev", 0.002):
+                return Signal("bull", f"stretched {-d:.2%} below VWAP")
+            return None
+        if mode == "open":
+            return Signal("bull", "up on the day") if c > ctx.closes[0] else Signal("bear", "down on the day")
+        if mode == "put":
+            return Signal("bull", "sells put spreads every time")
+        if mode == "call":
+            return Signal("bear", "sells call spreads every time")
         r = ctx.rsi(14)[-1]
         tr = ctx.trend()
         if f > s and c > vw and tr == 1 and 45 <= r <= 75:
