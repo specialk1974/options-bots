@@ -21,6 +21,7 @@ const MOTTO = {
   momentum: ["RIDE THE", "TREND"],
   scalp_0dte: ["IN FAST", "OUT FASTER"],
   credit_spread: ["SELL THE", "PREMIUM"],
+  credit_spread_0dte: ["SELL TODAY'S", "PREMIUM"],
 };
 
 export function decorate(scene, { glow, legMat }) {

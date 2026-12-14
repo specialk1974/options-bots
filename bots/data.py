@@ -26,6 +26,27 @@ OPTION_SPREAD_PCT = 0.015
 # v1.18 practice prices had strong built-in trends (0.5), which made every trend-following setup look
 # far better on practice prices than it could ever do on real ones.
 DEMO_TREND = 0.1
+# Option prices are worked out in trading time: a year is 252 sessions of 390 minutes, and each night
+# between sessions counts like this many minutes of trading (overnight moves are about a fifth of a
+# day's). Before v1.19 calendar time was used with a volatility measured in trading time, which priced
+# a same-day option at about 40% of what it really costs, so buying options looked far too cheap.
+OVERNIGHT_MINUTES = 100
+YEAR_MINUTES = 252 * 390
+
+
+def trading_years(now: datetime, expiry: date) -> float:
+    """Time left until an option expires at 4 PM on expiry, in years of trading time."""
+    now = now.astimezone(ET)
+    d = now.date()
+    if d > expiry:
+        return 0.0
+    open_dt, close_dt = datetime.combine(d, MARKET_OPEN, ET), datetime.combine(d, MARKET_CLOSE, ET)
+    mins = max(0.0, (close_dt - max(now, open_dt)).total_seconds() / 60) if d.weekday() < 5 else 0.0
+    while d < expiry:
+        d += timedelta(days=1)
+        if d.weekday() < 5:
+            mins += OVERNIGHT_MINUTES + 390
+    return mins / YEAR_MINUTES
 
 MARKET_OPEN = time(9, 30)
 MARKET_CLOSE = time(16, 0)
@@ -139,8 +160,7 @@ class DemoData:
 
     def _quote(self, sym: str) -> OptionQuote:
         root, expiry, right, strike = parse_occ(sym)
-        exp_dt = datetime.combine(expiry, MARKET_CLOSE, ET)
-        T = max((exp_dt - self.clock).total_seconds(), 60) / (365 * 24 * 3600)
+        T = max(trading_years(self.clock, expiry), 1 / YEAR_MINUTES)
         S = self.price[root]
         skew = 1 + 0.6 * max(0.0, (S - strike) / S) * 10 if right == "P" else 1.0
         mid, delta = bs_price(S, strike, T, 0.04, self.iv_for(root) * skew, right)
@@ -379,22 +399,35 @@ class ReplayData(DemoData):
                      "c": float(b.close), "v": float(b.volume)} for b in bs.data.get(s, [])] for s in symbols}
         return group_days(rows, symbols, days)
 
+    IV_PREMIUM = 1.15      # options usually cost a bit more than the stock's own movement justifies
+    IV_LOOKBACK_DAYS = 10
+
+    @staticmethod
+    def _vol(closes: list[float]) -> float | None:
+        rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i - 1] > 0]
+        if len(rets) < 30:
+            return None
+        mean = sum(rets) / len(rets)
+        sd = math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1))
+        return sd * math.sqrt(YEAR_MINUTES)
+
     def _estimate_iv(self) -> dict:
-        """Implied volatility guess per ticker: the stock's own recent movement, plus a typical premium."""
+        """Implied volatility guess per ticker and day: the stock's own movement over the previous
+        IV_LOOKBACK_DAYS days (never the day itself or later ones, which the market couldn't know yet),
+        plus a typical premium. The first day, with nothing before it, uses its own first hour."""
         out = {}
         for s in self.symbols:
-            closes = [b["c"] for _, d in self.days for b in d[s]]
-            rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i - 1] > 0]
-            if len(rets) < 30:
-                out[s] = 0.20
-                continue
-            mean = sum(rets) / len(rets)
-            sd = math.sqrt(sum((r - mean) ** 2 for r in rets) / (len(rets) - 1))
-            out[s] = min(0.45, max(0.10, sd * math.sqrt(252 * 390) * 1.15))
+            per_day = []
+            for i, (_, d) in enumerate(self.days):
+                prev = [b["c"] for _, dd in self.days[max(0, i - self.IV_LOOKBACK_DAYS):i] for b in dd[s]]
+                v = self._vol(prev) if prev else self._vol([b["c"] for b in d[s][:60]])
+                per_day.append(min(0.45, max(0.08, v * self.IV_PREMIUM)) if v else 0.20)
+            out[s] = per_day
         return out
 
     def iv_for(self, symbol: str) -> float:
-        return self.ivs.get(symbol, 0.2)
+        days = self.ivs.get(symbol)
+        return days[min(self.day_i, len(days) - 1)] if days else 0.2
 
     # ---- clock -----------------------------------------------------------
     def _start_day(self):
