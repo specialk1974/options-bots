@@ -15,6 +15,9 @@
     skip_lunch: (v) => (v ? "skips lunch" : "trades lunch"), need_trend: (v) => (v ? "with trend only" : "any trend"),
     min_volume_surge: (v) => `volume ${v}x`, trail_after_pct: (v) => `trailing from +${pct(v)}`, trail_giveback_pct: (v) => `give back ${pct(v)}`,
     sizing: (v) => `${v} size`, risk_per_trade_pct: (v) => `risk ${pct(v)}`,
+    signal: (v) => ({ call: "sells call spreads", put: "sells put spreads", vwap: "side of VWAP", ema: "side of the EMAs", trend: "with the trend", open: "way the day is going", fade: "fades stretches" }[v] || v),
+    short_delta: (v) => `${Math.round(v * 100)} delta`, width: (v) => `$${v} wide`,
+    entry_start: (v) => `from ${v}`, entry_end: (v) => `to ${v}`, risk_pct: (v) => `max loss ${pct(v)} of the bot`,
   };
   const label = (n) => ((window.__lastState && window.__lastState.strategies) || []).find((x) => x.name === n)?.label || n;
 
@@ -32,7 +35,7 @@
       data.profiles.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.name === data.replay_auto ? ' <span class="muted">(new replays)</span>' : ""}</td>
         <td class="muted">${Object.values(p.bots || {}).map(summary).join("<br>")}</td>
         <td class="muted">${esc(p.saved)}${p.from_mode ? " · " + esc(p.from_mode) : ""}</td>
-        <td style="white-space:nowrap"><button class="btn small go" data-load="${esc(p.name)}">Load</button> <button class="btn small" data-del="${esc(p.name)}">Delete</button></td></tr>`).join("") + "</tbody>"
+        <td style="white-space:nowrap"><button class="btn small go" data-load="${esc(p.name)}">Load</button>${p.builtin ? ' <span class="muted">built in</span>' : ` <button class="btn small" data-del="${esc(p.name)}">Delete</button>`}</td></tr>`).join("") + "</tbody>"
       : `<tbody><tr><td class="muted">No saved setups yet. Set your bots up (strategy dropdowns, Backtest Lab Apply), type a name and click Save current setup.</td></tr></tbody>`;
   }
   async function refresh() { try { data = await api("/api/profiles"); draw(); } catch {} }

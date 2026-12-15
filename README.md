@@ -82,11 +82,15 @@ or **Back to city** to leave.
 
 ## Which strategy works on real prices
 
-Tested in v1.19 on a year of real SPY minute prices and 70 days of IWM, with options priced the way the
-market prices them: **Same-day Credit Spreads** (`credit_spread_0dte`) made money in every quarter, also
-with double the bid/ask cost. 0DTE Scalp and Momentum, which buy options, lost money. Option prices in
-Replay and the Backtest Lab are modelled from the real stock price, so check any setup on Live (paper)
-with real option quotes before trusting it with money.
+v1.20 searched 20,000 credit spread, 10,000 0DTE Scalp and 10,000 Momentum setups on 180 days of real
+SPY prices, then checked the best on 84 later SPY days and 70 IWM days they had never seen, also with
+double trading costs and with no option premium assumed. Only **same-day credit spreads** held up. The
+picks are in the built-in saved setup **Real-price tested (v1.20)** (Saved setups panel, Load): about
+$90 to $135 a day for all five bots together at up to $300 lost per trade, with days as bad as -$900.
+
+Option prices in Replay and the Lab are modelled from the real stock price. Tick **Real option prices**
+in the Backtest Lab to replay trades on the prices options really traded at (Alpaca, since Feb 2024),
+and run Live (paper) for a few weeks before trusting any setup with money.
 
 ## Switching a bot's strategy
 
